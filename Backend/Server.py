@@ -23,8 +23,10 @@ from neuron import Neuron, build_dendrites
 from neuron_memory import NeuronMemory
 from neuron_logistics import propose
 from wieght_lab import evaluate
+from cyt_routes import cyt_bp
 
 app = Flask(__name__)
+app.register_blueprint(cyt_bp)
 
 BINANCE = "https://api.binance.com"
 CACHE_TTL = 300  # detik
