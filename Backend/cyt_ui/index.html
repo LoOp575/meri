@@ -60,7 +60,7 @@ function paint(data){
  const labels=series.map(x=>dateLabel(x.date));
  draw("priceChart","line",{labels,datasets:[
  {label:"Close",data:series.map(x=>x.close),borderColor:"#55d6e8",backgroundColor:"rgba(85,214,232,.10)",borderWidth:2,pointRadius:0,tension:.18,fill:true},
- {label:"CYT VWAP-20",data:series.map(x=>x.vwap20),borderColor:"#e9bd68",borderWidth:1.7,pointRadius:0,tension:.15,borderDash:[5,4]}
+ {label:"CYT VWAP-20 · demand cloud",data:series.map(x=>x.vwap20),borderColor:"#e9bd68",backgroundColor:"rgba(233,189,104,.12)",fill:"-1",borderWidth:1.7,pointRadius:0,tension:.15,borderDash:[5,4]}
  ]},{scales:{...common.scales,y:{...common.scales.y,position:"right",ticks:{color:"#8095ab",callback:v=>Number(v).toLocaleString("en-US",{notation:"compact"})}}}});
  draw("oscChart","line",{labels,datasets:[
  {label:"S_DR",data:series.map(x=>x.S_DR),borderColor:"#55d6e8",borderWidth:2,pointRadius:0,tension:.22},
