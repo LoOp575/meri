@@ -7,9 +7,14 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 
-from cyt_engine.analysis_engine import analyze_symbol
-from cyt_engine.data_pipeline import CYTDataPipeline
-from cyt_engine.history_engine import build_history
+try:  # package import in tests; top-level import when Backend/Server.py is entrypoint
+    from .cyt_engine.analysis_engine import analyze_symbol
+    from .cyt_engine.data_pipeline import CYTDataPipeline
+    from .cyt_engine.history_engine import build_history
+except ImportError:  # pragma: no cover - deployment entrypoint compatibility
+    from cyt_engine.analysis_engine import analyze_symbol
+    from cyt_engine.data_pipeline import CYTDataPipeline
+    from cyt_engine.history_engine import build_history
 
 cyt_bp = Blueprint("cyt_review", __name__, url_prefix="/api/cyt")
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
