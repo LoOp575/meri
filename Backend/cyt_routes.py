@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import re
+from pathlib import Path
 from typing import Any
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_from_directory
 
 try:  # package import in tests; top-level import when Backend/Server.py is entrypoint
     from .cyt_engine.analysis_engine import analyze_symbol
@@ -45,6 +46,14 @@ def _load_closed_candles(symbol: str) -> list[dict[str, Any]]:
         reason = row.get("error", "Binance returned no candle data.") if row else "No result from Binance."
         raise RuntimeError(reason)
     return row["candles"]
+
+
+
+@cyt_bp.get("/ui")
+def cyt_review_ui():
+    """Serve the standalone responsive Review dashboard."""
+    ui_dir = Path(__file__).resolve().parent / "cyt_ui"
+    return send_from_directory(ui_dir, "index.html")
 
 
 @cyt_bp.get("/health")
