@@ -49,3 +49,10 @@ def test_review_route_reports_upstream_failure(monkeypatch):
     response = _client().get("/api/cyt/review?symbol=BTCUSDT")
     assert response.status_code == 502
     assert "Binance unavailable" in response.get_json()["error"]
+
+
+def test_review_ui_route_serves_dashboard():
+    response = _client().get("/api/cyt/ui")
+    assert response.status_code == 200
+    assert b"CYT Review" in response.data
+    assert b"priceChart" in response.data
