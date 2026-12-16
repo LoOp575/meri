@@ -21,6 +21,20 @@
 <div class="shell" id="app">
 <header class="top"><div class="brand"><div class="mark">M</div><div><div class="eyebrow">MERIDIAN QUANT SYSTEM</div><h1>CYT Review</h1></div></div><div class="topright">ORIGINAL CYT ENGINE · BINANCE USDⓈ-M FUTURES · 1D</div></header>
 <section class="toolbar"><div><label for="symbol">Futures symbol</label><div class="symbol"><span style="color:var(--cyan)">◈</span><input id="symbol" value="BTCUSDT" maxlength="30" spellcheck="false"></div></div><button class="btn" id="load">Analyze market ↗</button><div class="status" id="status">Ready · closed daily candles</div></section>
+
+<section class="panel" id="scannerPanel">
+ <div class="panelhead"><div><h2>AUTOMATIC FUTURES SCANNER</h2><div class="sub">Seluruh kontrak USDT Perpetual aktif · kriteria kelulusan mengikuti verdict asli CYT LONG</div></div><button class="btn" id="scanAll">Scan all futures ↗</button></div>
+ <div class="metrics" style="grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 14px">
+  <article class="metric"><div class="k">UNIVERSE</div><div class="v" id="scanUniverse">--</div><div class="hint">Active USDT perpetuals</div></article>
+  <article class="metric"><div class="k">SCANNED</div><div class="v" id="scanProcessed">0</div><div class="hint">Symbols processed</div></article>
+  <article class="metric"><div class="k">QUALIFIED</div><div class="v tone-green" id="scanQualified">0</div><div class="hint">Original CYT LONG</div></article>
+  <article class="metric"><div class="k">WATCHLIST</div><div class="v tone-yellow" id="scanWatch">0</div><div class="hint">Original CYT WATCH</div></article>
+ </div>
+ <div class="sub" id="scanStatus" role="status">Scanner siap. Tekan Scan all futures untuk memindai seluruh market.</div>
+ <div style="overflow-x:auto;margin-top:12px"><table style="width:100%;border-collapse:collapse;min-width:650px;font-size:12px"><thead><tr style="color:var(--muted);text-align:left"><th style="padding:10px">SYMBOL</th><th>VERDICT</th><th>PRICE</th><th>Q_DR</th><th>S_DR</th><th>P_ACC</th><th>ORGANIC</th></tr></thead><tbody id="scanRows"><tr><td colspan="7" class="sub" style="padding:14px">Belum ada hasil pemindaian.</td></tr></tbody></table></div>
+ <div class="sub" style="margin-top:10px">Koin yang tidak memenuhi verdict LONG tidak masuk daftar Qualified. WATCH ditampilkan terpisah. P_acc/P_BAD tetap skor heuristik asli, bukan probabilitas terkalibrasi.</div>
+</section>
+
 <section class="metrics">
  <article class="metric"><div class="k">Q_DR · DEMAND QUALITY</div><div class="v" id="qdr">--</div><div class="hint">Score / 100</div></article>
  <article class="metric"><div class="k">S_DR · SIGNAL STRENGTH</div><div class="v" id="sdr">--</div><div class="hint">Score / 100</div></article>
@@ -92,4 +106,53 @@ async function load(){
 $("load").addEventListener("click",load);$("symbol").addEventListener("keydown",e=>{if(e.key==="Enter")load()});
 load();
 </script>
+
+<script>
+(function(){
+ const btn=document.getElementById("scanAll");
+ if(!btn)return;
+ let running=false, qualified=[], watchlist=[], processed=0, universe=0, rejected=0, failed=0;
+ const fmtNum=(v,d=1)=>Number.isFinite(Number(v))?Number(v).toFixed(d):"--";
+ const pctNum=v=>Number.isFinite(Number(v))?(Number(v)*100).toFixed(1)+"%":"--";
+ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+ function render(){
+   document.getElementById("scanUniverse").textContent=universe||"--";
+   document.getElementById("scanProcessed").textContent=processed;
+   document.getElementById("scanQualified").textContent=qualified.length;
+   document.getElementById("scanWatch").textContent=watchlist.length;
+   const rows=[...qualified.map(x=>({...x,_group:"QUALIFIED"})),...watchlist.map(x=>({...x,_group:"WATCH"}))];
+   rows.sort((a,b)=>Number(b.scores?.S_DR||0)-Number(a.scores?.S_DR||0));
+   document.getElementById("scanRows").innerHTML=rows.length?rows.map(x=>'<tr style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800">'+esc(x.symbol)+'</td><td><span class="verdict '+(x._group==="QUALIFIED"?"LONG":"WATCH")+'">'+x._group+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td></tr>').join(""):'<tr><td colspan="7" class="sub" style="padding:14px">Belum ada koin yang lolos pada batch yang sudah diproses.</td></tr>';
+ }
+ btn.addEventListener("click",async()=>{
+  if(running)return;
+  running=true;btn.disabled=true;btn.textContent="Scanning…";
+  qualified=[];watchlist=[];processed=0;universe=0;rejected=0;failed=0;render();
+  const status=document.getElementById("scanStatus");
+  try{
+   let offset=0,done=false;
+   while(!done){
+    status.textContent="Menemukan universe dan memindai "+processed+" koin…";
+    const response=await fetch("/api/cyt/scan?offset="+offset+"&batch_size=10",{headers:{Accept:"application/json"}});
+    const body=await response.json();
+    if(!response.ok||!body.ok)throw new Error(body.error||"Scanner request failed");
+    universe=body.totalSymbols||universe;
+    processed+=body.processed||0;
+    qualified.push(...(body.qualified||[]));
+    watchlist.push(...(body.watchlist||[]));
+    rejected+=body.rejected||0;
+    failed+=((body.failed||[]).length);
+    render();
+    done=Boolean(body.done);
+    if(body.nextOffset===null)done=true;
+    else offset=body.nextOffset;
+    status.textContent="Progress: "+processed+" / "+universe+" · Qualified: "+qualified.length+" · Watchlist: "+watchlist.length+" · Data errors: "+failed;
+   }
+   status.textContent="Selesai. "+processed+" koin dipindai, "+qualified.length+" lolos CYT LONG, "+watchlist.length+" masuk WATCH, "+rejected+" tidak lolos, "+failed+" gagal data.";
+  }catch(error){status.textContent="Scanner berhenti: "+error.message+" · Hasil batch yang sudah selesai tetap ditampilkan."}
+  finally{running=false;btn.disabled=false;btn.textContent="Scan all futures ↗"}
+ });
+})();
+</script>
+
 </body></html>
