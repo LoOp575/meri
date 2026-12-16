@@ -51,6 +51,9 @@ def build_history(
         series.append({
             "date": segment[-1].get("date"),
             "close": result["price"],
+            "volume": segment[-1]["volume"],
+            "quoteVolume": segment[-1]["quoteVolume"],
+            "buyPressureRatio": (segment[-1]["takerBuyBase"] / segment[-1]["volume"]) if segment[-1]["volume"] > 0 else None,
             "vwap20": f["vwap20"],
             "closeVsVwap20": f["closeVsVwap20"],
             "Q_DR": s["demandQuality"],
