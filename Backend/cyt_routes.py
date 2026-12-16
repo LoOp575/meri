@@ -35,7 +35,7 @@ def _symbol_arg() -> str | None:
 def _load_closed_candles(symbol: str) -> list[dict[str, Any]]:
     """Fetch one bounded symbol request; network work is kept outside formula modules."""
     pipeline = CYTDataPipeline(
-        candle_limit=REVIEW_CANDLES,
+        candle_limit=REVIEW_CANDLES + 1,  # one extra slot because Binance includes the live daily candle
         min_candles=90,
         batch_size=1,
     )
