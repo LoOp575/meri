@@ -31,7 +31,14 @@
   <article class="metric"><div class="k">WATCHLIST</div><div class="v tone-yellow" id="scanWatch">0</div><div class="hint">Original CYT WATCH</div></article>
  </div>
  <div class="sub" id="scanStatus" role="status">Scanner siap. Tekan Scan all futures untuk memindai seluruh market.</div>
- <div style="overflow-x:auto;margin-top:12px"><table style="width:100%;border-collapse:collapse;min-width:650px;font-size:12px"><thead><tr style="color:var(--muted);text-align:left"><th style="padding:10px">SYMBOL</th><th>VERDICT</th><th>PRICE</th><th>Q_DR</th><th>S_DR</th><th>P_ACC</th><th>ORGANIC</th></tr></thead><tbody id="scanRows"><tr><td colspan="7" class="sub" style="padding:14px">Belum ada hasil pemindaian.</td></tr></tbody></table></div>
+ <section class="panel" style="margin-top:14px;margin-bottom:12px">
+  <div class="panelhead"><div><h2>QUALIFIED LONG</h2><div class="sub">Hanya simbol dengan verdict asli CYT = LONG</div></div><span class="verdict LONG" id="qualifiedTableCount">0 COINS</span></div>
+  <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:820px;font-size:12px"><thead><tr style="color:var(--muted);text-align:left"><th style="padding:10px">SYMBOL</th><th>VERDICT</th><th>PRICE</th><th>Q_DR</th><th>S_DR</th><th>P_ACC</th><th>ORGANIC</th><th>REASON</th></tr></thead><tbody id="qualifiedRows"><tr><td colspan="8" class="sub" style="padding:14px">Belum ada hasil QUALIFIED.</td></tr></tbody></table></div>
+ </section>
+ <section class="panel" style="margin-bottom:12px">
+  <div class="panelhead"><div><h2>WATCHLIST</h2><div class="sub">Simbol dengan verdict asli CYT = WATCH, belum memenuhi seluruh syarat LONG</div></div><span class="verdict WATCH" id="watchTableCount">0 COINS</span></div>
+  <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:820px;font-size:12px"><thead><tr style="color:var(--muted);text-align:left"><th style="padding:10px">SYMBOL</th><th>VERDICT</th><th>PRICE</th><th>Q_DR</th><th>S_DR</th><th>P_ACC</th><th>ORGANIC</th><th>REASON</th></tr></thead><tbody id="watchRows"><tr><td colspan="8" class="sub" style="padding:14px">Belum ada hasil WATCH.</td></tr></tbody></table></div>
+ </section>
  <div class="sub" style="margin-top:10px">Koin yang tidak memenuhi verdict LONG tidak masuk daftar Qualified. WATCH ditampilkan terpisah. P_acc/P_BAD tetap skor heuristik asli, bukan probabilitas terkalibrasi.</div>
 </section>
 
@@ -120,9 +127,14 @@ load();
    document.getElementById("scanProcessed").textContent=processed;
    document.getElementById("scanQualified").textContent=qualified.length;
    document.getElementById("scanWatch").textContent=watchlist.length;
-   const rows=[...qualified.map(x=>({...x,_group:"QUALIFIED"})),...watchlist.map(x=>({...x,_group:"WATCH"}))];
-   rows.sort((a,b)=>Number(b.scores?.S_DR||0)-Number(a.scores?.S_DR||0));
-   document.getElementById("scanRows").innerHTML=rows.length?rows.map(x=>'<tr style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800">'+esc(x.symbol)+'</td><td><span class="verdict '+(x._group==="QUALIFIED"?"LONG":"WATCH")+'">'+x._group+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td></tr>').join(""):'<tr><td colspan="7" class="sub" style="padding:14px">Belum ada koin yang lolos pada batch yang sudah diproses.</td></tr>';
+   document.getElementById("qualifiedTableCount").textContent=qualified.length+" COINS";
+   document.getElementById("watchTableCount").textContent=watchlist.length+" COINS";
+   const rowHtml=(items,kind,emptyText)=>items.length?items.map(x=>{
+     const reasons=Array.isArray(x.reasons)&&x.reasons.length?x.reasons.join(" · "):(kind==="LONG"?"Seluruh kriteria verdict LONG terpenuhi.":"Belum memenuhi kriteria verdict LONG.");
+     return '<tr style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800">'+esc(x.symbol)+'</td><td><span class="verdict '+kind+'">'+kind+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td><td style="min-width:240px;max-width:420px;white-space:normal;color:var(--muted)">'+esc(reasons)+'</td></tr>';
+   }).join(""):'<tr><td colspan="8" class="sub" style="padding:14px">'+emptyText+'</td></tr>';
+   document.getElementById("qualifiedRows").innerHTML=rowHtml(qualified,"LONG","Belum ada koin QUALIFIED pada hasil pemindaian ini.");
+   document.getElementById("watchRows").innerHTML=rowHtml(watchlist,"WATCH","Belum ada koin WATCH pada hasil pemindaian ini.");
  }
  btn.addEventListener("click",async()=>{
   if(running)return;
