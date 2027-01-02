@@ -317,7 +317,7 @@ def analyze(
     meta = supply_meta or {}
     supply_source = meta.get("source") or "UNAVAILABLE"
     total_supply = meta.get("totalSupply")
-    supply_status = "AVAILABLE" if supply_now and supply_now > 0 else "INSUFFICIENT"
+    supply_status = "AVAILABLE" if supply_now and supply_now > 0 else (meta.get("status") or "INSUFFICIENT")
     supply_warning = meta.get("warning") if supply_status == "INSUFFICIENT" else None
     supply_validation = "VALID" if supply_status == "AVAILABLE" else "INSUFFICIENT"
     if supply_now and total_supply and supply_now > total_supply:
