@@ -140,7 +140,11 @@ def fetch_circulating_history(symbol_base: str) -> dict[str, Any]:
         if ts is None or supply is None:
             continue
         try:
-            rows.append((int(ts), supply))
+            stamp = int(ts)
+            # CoinGlass payloads may encode Unix seconds or milliseconds.
+            if 0 < stamp < 1_000_000_000_000:
+                stamp *= 1000
+            rows.append((stamp, supply))
         except (TypeError, ValueError):
             continue
     if not rows:
@@ -204,7 +208,7 @@ def resolve_supply(symbol: str) -> dict[str, Any]:
         if not hist["circulating90dAgo"]:
             out["warning"] = (
                 f"CoinGlass hanya punya {hist['daysAvailable']} hari riwayat untuk {base}; "
-                "suplai 90 hari lalu tetap perlu diisi manual."
+                "data 90 hari belum tersedia otomatis sehingga estimasi pump dinonaktifkan."
             )
         try:
             out["totalSupply"] = fetch_total_supply(base)
