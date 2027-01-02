@@ -1,4 +1,4 @@
-"""Contract & robustness tests for the SWMP Binance integration."""
+"""Contract & robustness tests for SWMP reference data API."""
 import time
 
 import httpx
@@ -29,9 +29,9 @@ def _fake_klines(now_ms, interval_ms=DAY, count=95):
     for i in range(count):
         ot = now_ms - (count - i) * interval_ms
         close = 100.0 + i * 0.1
-        rows.append([ot, str(close), str(close * 1.01), str(close * 0.99),
-                     str(close), "1000", ot + interval_ms - 1,
-                     str(close * 1000), 100, "550", str(550 * close)])
+        rows.append([ot, str(close), str(close * 1.01), str(close * 0.99), str(close),
+                     "1000", ot + interval_ms - 1, str(close * 1000), 100,
+                     "550", str(550 * close)])
     return rows
 
 
@@ -71,16 +71,18 @@ def _client(monkeypatch, *, oi_fails=False):
     return app.test_client()
 
 
-def test_swmp_page_and_symbol_validation(monkeypatch):
+def test_swmp_page_uses_bybit_browser_stream_and_new_engine(monkeypatch):
     c = _client(monkeypatch)
     page = c.get("/swmp")
     assert page.status_code == 200
-    assert b"BINANCE_API_KEY" in page.data
+    assert b"wss://stream.bybit.com/v5/public/linear" in page.data
+    assert b"Market Stress &amp; Anomaly Detector" in page.data or b"Market Stress & Anomaly Detector" in page.data
+    assert b"MAXIMUM PUMP ESTIMATE" not in page.data
     bad = c.get("/api/swmp/analyze?symbol=G-USDT")
     assert bad.status_code == 400 and bad.get_json()["ok"] is False
 
 
-def test_swmp_analyze_reports_supply_unavailable_without_fabrication(monkeypatch):
+def test_swmp_analyze_keeps_coin_data_center_and_removes_legacy_pump(monkeypatch):
     c = _client(monkeypatch)
     r = c.get("/api/swmp/analyze?symbol=GUSDT")
     body = r.get_json()
@@ -88,12 +90,16 @@ def test_swmp_analyze_reports_supply_unavailable_without_fabrication(monkeypatch
     assert body["supply"]["status"] == "UNAVAILABLE"
     assert body["supply"]["source"] == "UNAVAILABLE"
     assert body["supply"]["circulatingNow"] is None
-    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
+    assert "pumpEstimate" not in body
+    assert "scenarios" not in body
+    assert body["marketStressEngine"]["samplingMs"] == 100
+    assert body["marketStressEngine"]["rollingWindow"] == 300
     assert body["volume"]["source"] == "Binance Spot"
     assert body["volume"]["spotCandles24h"] == 24
     assert body["derivatives"]["oiSamples"] == 30
     assert body["derivatives"]["fundingSamples"] == 90
     assert body["binanceAuth"]["authentication"] == "PUBLIC_ONLY"
+    assert body["coinData"]["coin"]["symbol"] == "GUSDT"
     assert swmp_routes._EXCHANGE_CACHE.get() is not None
 
 
@@ -121,7 +127,7 @@ def test_swmp_reports_upstream_endpoint_on_failure(monkeypatch):
     assert "exchangeInfo" in body["endpoint"]
 
 
-def test_spot_pair_missing_is_not_replaced_by_futures(monkeypatch):
+def test_spot_pair_missing_is_reported_without_legacy_pump(monkeypatch):
     now_ms = int(time.time() * 1000)
 
     def fake_get(self, url, params=None, headers=None):
@@ -149,5 +155,5 @@ def test_spot_pair_missing_is_not_replaced_by_futures(monkeypatch):
     app = Flask(__name__)
     app.register_blueprint(swmp_routes.swmp_bp)
     body = app.test_client().get("/api/swmp/analyze?symbol=GUSDT").get_json()
-    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
+    assert "pumpEstimate" not in body
     assert any("SPOT_NOT_LISTED" in warning for warning in body["warnings"])
