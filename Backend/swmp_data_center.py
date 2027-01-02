@@ -124,4 +124,3 @@ def build_coin_data(
             "coverageNote": "Endpoint coverage varies by symbol and market listing.",
         },
     }
-}
