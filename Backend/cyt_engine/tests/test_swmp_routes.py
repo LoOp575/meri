@@ -85,7 +85,7 @@ def test_swmp_analyze_reports_supply_unavailable_without_fabrication(monkeypatch
     r = c.get("/api/swmp/analyze?symbol=GUSDT")
     body = r.get_json()
     assert r.status_code == 200 and body["ok"] is True
-    assert body["supply"]["status"] == "INSUFFICIENT"
+    assert body["supply"]["status"] == "UNAVAILABLE"
     assert body["supply"]["source"] == "UNAVAILABLE"
     assert body["supply"]["circulatingNow"] is None
     assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
