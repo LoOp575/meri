@@ -138,7 +138,7 @@ function paintCandleIntelligence(ci){
  $("patternResults").innerHTML=patterns.length?patterns.map(p=>'<article class="pattern-card"><div class="pattern-status">'+escapeHtml(p.status)+'</div><h3>'+escapeHtml(p.name)+' · '+escapeHtml(p.bias)+'</h3><p>'+escapeHtml(p.description)+'</p><p><b>Konfirmasi:</b> '+escapeHtml(p.confirmation)+'</p></article>').join(""):'<article class="pattern-card"><div class="pattern-status">NO PATTERN</div><h3>Tidak ada pola dominan</h3><p>Candle terakhir belum memenuhi definisi pola yang dipasang. Ini kondisi normal, bukan error.</p></article>';
  $("patternNote").textContent=snap.patternStateNote||"Pola dihitung dari candle yang sudah close.";
  const entries=[
- ["Ichimoku Cloud",ind.ichimoku?.cloudPosition||"--","Tenkan "+candleNum(ind.ichimoku?.tenkan,6)+" · Kijun "+candleNum(ind.ichimoku?.kijun,6),ind.ichimoku?.tenkanKijun||""],
+ ["Ichimoku Cloud",ind.ichimoku?.cloudPosition||"--","Tenkan "+candleNum(ind.ichimoku?.tenkan,6)+" · Kijun "+candleNum(ind.ichimoku?.kijun,6)+" · Chikou ref "+candleNum(ind.ichimoku?.chikouReferenceClose26,6),ind.ichimoku?.tenkanKijun||""],
  ["ATR 14",candleNum(ind.atr14?.value,6),candleNum(ind.atr14?.percentOfClose,2)+"% dari close","Volatilitas, bukan arah"],
  ["MFI 14",candleNum(ind.mfi14,2),"Skala 0–100","Money flow"],
  ["ADX 14",candleNum(ind.adx14?.value,2),"DI+ "+candleNum(ind.adx14?.plusDI,2)+" · DI- "+candleNum(ind.adx14?.minusDI,2),"Kekuatan tren"],
@@ -149,7 +149,12 @@ function paintCandleIntelligence(ci){
  ["Bollinger 20",candleNum(ind.bollinger20?.middle,6),"Upper "+candleNum(ind.bollinger20?.upper,6)+" · Lower "+candleNum(ind.bollinger20?.lower,6),"Rentang volatilitas"],
  ["Williams %R",candleNum(ind.williamsR14,2),"Skala -100 hingga 0","Posisi close dalam rentang"],
  ["EMA 20",candleNum(ind.ema20,6),"Exponential moving average","Tren pendek-menengah"],
- ["EMA 50",candleNum(ind.ema50,6),"Exponential moving average","Tren menengah"]
+ ["EMA 50",candleNum(ind.ema50,6),"Exponential moving average","Tren menengah"],
+ ["Stochastic 14",candleNum(ind.stochastic14?.k,2)+" / "+candleNum(ind.stochastic14?.d,2),"%K / %D","Momentum rentang harga"],
+ ["CCI 20",candleNum(ind.cci20,2),"Commodity Channel Index","Deviasi harga dari rata-rata"],
+ ["Donchian 20",candleNum(ind.donchian20?.upper,6)+" / "+candleNum(ind.donchian20?.lower,6),"Upper / lower channel","Breakout rentang"],
+ ["ADL",candleNum(ind.adl,2),"Accumulation / Distribution Line","Akumulasi volume berbobot CLV"],
+ ["ROC 10",candleNum(ind.roc10Percent,2)+"%","Rate of Change 10","Momentum perubahan harga"]
  ];
  $("indicatorResults").innerHTML=entries.map(x=>'<article class="indicator-card"><h3>'+escapeHtml(x[0])+'</h3><div class="indicator-value">'+escapeHtml(x[1])+'</div><div class="indicator-meta">'+escapeHtml(x[2])+'</div><p>'+escapeHtml(x[3])+'</p></article>').join("");
  drawOhlcChart(ci.chart||[]);
