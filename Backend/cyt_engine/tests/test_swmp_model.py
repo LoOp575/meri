@@ -22,7 +22,6 @@ def test_spot_supply_pressure_has_no_fixed_pump_cap():
     result = calculate_maximum_pump(
         price=1.0,
         circulating_now=1000,
-        circulating_90d_ago=950,
         spot_klines=spot,
         futures_klines=futures,
         now_ms=now,
@@ -46,7 +45,6 @@ def test_missing_supply_returns_insufficient():
     result = calculate_maximum_pump(
         price=1.0,
         circulating_now=None,
-        circulating_90d_ago=950,
         spot_klines=rows,
         futures_klines=rows,
         now_ms=now,
