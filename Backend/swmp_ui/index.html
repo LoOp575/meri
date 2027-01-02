@@ -48,7 +48,7 @@ function render(d){
  metric("LAST PRICE",num(d.price,8),d.symbol),
  metric("24H SPOT NET BUY",usd(p.spotNetBuyQuote),"Supply-weighted demand",p.spotNetBuyQuote>=0?"green":"red"),
  metric("24H SPOT TURNOVER",num(p.spotTurnoverPctOfSupply,4)+"%","24H Spot volume / circulating supply"),
- metric("24H QUOTE VOLUME",usd(v.quote30dUsdt),"Growth "+pct(v.quoteGrowth)),
+ metric("24H QUOTE VOLUME",usd(v.quote24hUsdt),"Latest closed 24H Spot candle"),
  metric("FUTURES NET BUY",usd(p.futuresNetBuyQuote),"Derivative pressure, separate",p.futuresNetBuyQuote>=0?"green":"red"),
  metric("OI VALUE CHANGE",pct(der.oiChange),der.oiSamples+" daily samples",der.oiChange==null?"":der.oiChange>=0?"green":"yellow"),
  metric("AVG FUNDING",pct(der.fundingMean),"Latest "+pct(der.fundingLatest)),
