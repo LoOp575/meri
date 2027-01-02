@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from typing import Any, Sequence
 
-WINDOW_MS = 25 * 60 * 60 * 1000
+WINDOW_MS = 24 * 60 * 60 * 1000
 
 
 def _f(value: Any) -> float:
