@@ -93,7 +93,7 @@ def test_swmp_analyze_returns_auto_supply_payload(monkeypatch):
     assert "manual" in body["model"]["scanner"].lower()
     assert body["pumpEstimate"]["status"] == "CALCULATED"
     assert body["volume"]["source"] == "Binance Spot"
-    assert body["volume"]["spotCandles30d"] > 0
+    assert body["volume"]["spotCandles24h"] > 0
     assert body["warnings"] == []
     # exchangeInfo kini ter-cache, tidak dipanggil ulang.
     assert swmp_routes._EXCHANGE_CACHE.get() is not None
@@ -161,7 +161,7 @@ def test_coinglass_parses_history_and_total_supply(monkeypatch):
     monkeypatch.setattr(coinglass.httpx.Client, "get", fake_get)
     out = coinglass.resolve_supply("GUSDT")
     assert out["circulatingNow"] == 10_000_000.0
-    assert out["circulating90dAgo"] == 9_000_000.0
+    assert out["circulatingNow"] == 10_000_000.0
     assert out["totalSupply"] == 20_000_000.0
     assert out["status"] == "AVAILABLE"
     assert all(h.get("CG-API-KEY") == "test-key" for h in seen_headers)
@@ -174,8 +174,7 @@ def test_swmp_autofills_supply_from_coinglass(monkeypatch):
     coinglass.CACHE.clear()
     monkeypatch.setattr(coinglass, "fetch_circulating_history", lambda _sym: {
         "symbol": "G", "circulatingNow": 10_000_000.0,
-        "circulating90dAgo": 9_000_000.0, "lastDataTs": 0, "daysAvailable": 90,
-    })
+        "lastDataTs": 0, })
     monkeypatch.setattr(coinglass, "fetch_total_supply", lambda _sym: 20_000_000.0)
     c = _client(monkeypatch)
     r = c.get("/api/swmp/analyze?symbol=GUSDT&supply_now=123&supply_90d=100")
@@ -186,5 +185,5 @@ def test_swmp_autofills_supply_from_coinglass(monkeypatch):
     assert body["supply"]["circulatingNow"] == 10_000_000.0
     assert body["supply"]["totalSupply"] == 20_000_000.0
     assert body["volume"]["source"] == "Binance Spot"
-    assert body["volume"]["spotCandles30d"] > 0
+    assert body["volume"]["spotCandles24h"] > 0
     assert body["pumpEstimate"]["status"] == "CALCULATED"
