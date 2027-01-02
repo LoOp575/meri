@@ -205,6 +205,7 @@ def analyze(
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             f_raw = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1d", "limit": 100})
+            f_futures_hourly = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1h", "limit": 25})
             f_spot = pool.submit(spot_klines)
             f_oi = pool.submit(optional, "/futures/data/openInterestHist", {"symbol": symbol, "period": "1d", "limit": 30})
             f_funding = pool.submit(optional, "/fapi/v1/fundingRate", {"symbol": symbol, "limit": 1000})
@@ -213,6 +214,7 @@ def analyze(
             f_spot_depth = pool.submit(client.get, "https://api.binance.com/api/v3/depth", params={"symbol": symbol, "limit": 1000})
             f_spot_ticker = pool.submit(client.get, "https://api.binance.com/api/v3/ticker/24hr", params={"symbol": symbol})
             raw = f_raw.result()
+            futures_hourly_raw = f_futures_hourly.result()
             spot_raw = f_spot.result()
             oi_rows = f_oi.result() or []
             funding_rows = f_funding.result() or []
@@ -255,6 +257,8 @@ def analyze(
 
         spot_closed = [k for k in spot_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
         spot_30 = spot_closed[-24:]
+        futures_hourly_closed = [k for k in futures_hourly_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
+        futures_24h = futures_hourly_closed[-24:]
         spot_quote_30 = sum(_safe_float(k[7]) for k in spot_30)
         spot_base_30 = sum(_safe_float(k[5]) for k in spot_30)
         spot_buy_quote_30 = sum(_safe_float(k[10]) for k in spot_30)
@@ -305,7 +309,7 @@ def analyze(
         price=mid,
         circulating_now=supply_now if supply_validation == "VALID" else None,
         spot_klines=spot_raw,
-        futures_klines=raw,
+        futures_klines=futures_24h,
         now_ms=now_ms,
     )
     if supply_validation != "VALID":
