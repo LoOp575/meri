@@ -125,7 +125,7 @@ def test_spot_pair_missing_is_not_replaced_by_futures(monkeypatch):
     now_ms = int(time.time() * 1000)
 
     def fake_get(self, url, params=None, headers=None):
-        if "exchangeInfo" in url and "api.binance.com" in url:
+        if "exchangeInfo" in url and "https://api.binance.com" in url:
             return _Resp({"symbols": []})
         if "exchangeInfo" in url:
             return _Resp({"symbols": [{"symbol": "GUSDT", "contractType": "PERPETUAL",
