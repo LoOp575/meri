@@ -155,6 +155,35 @@ load();
  const btn=document.getElementById("scanAll");
  if(!btn)return;
  let running=false, qualified=[], watchlist=[], processed=0, universe=0, rejected=0, failed=0;
+ const SNAPSHOT_KEY="meri.cyt.scanner.snapshot.v1", SNAPSHOT_TTL=30*60*1000;
+ let snapshotUpdatedAt=0, restoredScrollY=0;
+ function saveSnapshot(scrollY=window.scrollY){
+  try{
+   const snapshot={version:1,savedAt:Date.now(),updatedAt:snapshotUpdatedAt||Date.now(),qualified,watchlist,processed,universe,rejected,failed,status:document.getElementById("scanStatus")?.textContent||"",scrollY};
+   sessionStorage.setItem(SNAPSHOT_KEY,JSON.stringify(snapshot));
+  }catch(error){console.warn("MERI scanner snapshot could not be saved",error)}
+ }
+ function restoreSnapshot(){
+  try{
+   const raw=sessionStorage.getItem(SNAPSHOT_KEY);if(!raw)return false;
+   const saved=JSON.parse(raw);
+   if(saved?.version!==1||!Array.isArray(saved.qualified)||!Array.isArray(saved.watchlist))return false;
+   qualified=saved.qualified;watchlist=saved.watchlist;
+   processed=Number(saved.processed)||0;universe=Number(saved.universe)||0;
+   rejected=Number(saved.rejected)||0;failed=Number(saved.failed)||0;
+   snapshotUpdatedAt=Number(saved.updatedAt)||Number(saved.savedAt)||0;
+   restoredScrollY=Number(saved.scrollY)||0;
+   render();
+   const age=Date.now()-snapshotUpdatedAt;
+   const stamp=snapshotUpdatedAt?new Date(snapshotUpdatedAt).toLocaleString("id-ID"):"waktu tidak diketahui";
+   const base=saved.status||("Hasil scan dipulihkan: "+processed+" koin.");
+   document.getElementById("scanStatus").textContent=age>SNAPSHOT_TTL
+    ?"HASIL LAMA · "+base+" Terakhir diperbarui "+stamp+". Scan ulang jika membutuhkan data terbaru."
+    :"HASIL DIPULIHKAN · "+base+" Terakhir diperbarui "+stamp+". Tidak ada scan ulang.";
+   if(restoredScrollY>0)requestAnimationFrame(()=>window.scrollTo(0,restoredScrollY));
+   return true;
+  }catch(error){console.warn("MERI scanner snapshot could not be restored",error);return false}
+ }
  const fmtNum=(v,d=1)=>Number.isFinite(Number(v))?Number(v).toFixed(d):"--";
  const pctNum=v=>Number.isFinite(Number(v))?(Number(v)*100).toFixed(1)+"%":"--";
  const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -171,11 +200,17 @@ load();
    }).join(""):'<tr><td colspan="8" class="sub" style="padding:14px">'+emptyText+'</td></tr>';
    document.getElementById("qualifiedRows").innerHTML=rowHtml(qualified,"LONG","Belum ada koin QUALIFIED pada hasil pemindaian ini.");
    document.getElementById("watchRows").innerHTML=rowHtml(watchlist,"WATCH","Belum ada koin WATCH pada hasil pemindaian ini.");
+   saveSnapshot();
  }
+ restoreSnapshot();
+ document.addEventListener("click",event=>{
+  if(event.target.closest("a.review-link"))saveSnapshot(window.scrollY);
+ });
+ window.addEventListener("pagehide",()=>saveSnapshot(window.scrollY));
  btn.addEventListener("click",async()=>{
   if(running)return;
   running=true;btn.disabled=true;btn.textContent="Scanning…";
-  qualified=[];watchlist=[];processed=0;universe=0;rejected=0;failed=0;render();
+  qualified=[];watchlist=[];processed=0;universe=0;rejected=0;failed=0;snapshotUpdatedAt=Date.now();render();
   const status=document.getElementById("scanStatus");
   try{
    let offset=0,done=false;
@@ -186,6 +221,7 @@ load();
     if(!response.ok||!body.ok)throw new Error(body.error||"Scanner request failed");
     universe=body.totalSymbols||universe;
     processed+=body.processed||0;
+    snapshotUpdatedAt=Date.now();
     qualified.push(...(body.qualified||[]));
     watchlist.push(...(body.watchlist||[]));
     rejected+=body.rejected||0;
