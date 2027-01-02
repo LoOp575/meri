@@ -43,6 +43,7 @@ def build_live_pressure(
                 "open": _number(row[1]), "high": _number(row[2]),
                 "low": _number(row[3]), "close": _number(row[4]),
                 "volume": _number(row[5]), "quoteVolume": _number(row[7]),
+                "trades": int(row[8]),
                 "takerBuyBase": _number(row[9]),
                 "takerBuyQuote": _number(row[10]),
                 # REST klines field 11 is trade count, not the WebSocket `x` flag.
