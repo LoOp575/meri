@@ -345,35 +345,16 @@ def swmp_analyze():
     symbol = (request.args.get("symbol") or "").strip().upper()
     if not SYMBOL_RE.fullmatch(symbol):
         return jsonify({"ok": False, "error": "Masukkan simbol futures, contoh GUSDT."}), 400
-    def _positive_arg(name: str) -> float | None:
-        value = _safe_float(request.args.get(name), 0.0)
-        return value if value > 0 else None
-
-    supply_now = _positive_arg("supply_now")
-    supply_90d = _positive_arg("supply_90d")
-    total_supply = _positive_arg("total_supply")
-    if supply_now is not None and supply_90d is not None:
-        supply_meta: dict[str, Any] = {
-            "source": "User input", "status": "AVAILABLE",
-            "warning": None, "totalSupply": total_supply,
-        }
-    else:
-        # Auto-fill opsional dari CoinGlass bila COINGLASS_API_KEY tersedia.
-        cg = coinglass.resolve_supply(symbol)
-        supply_now = supply_now or cg.get("circulatingNow")
-        supply_90d = supply_90d or cg.get("circulating90dAgo")
-        total_supply = total_supply or cg.get("totalSupply")
-        source = "User input + CoinGlass" if (supply_now or supply_90d) and (
-            request.args.get("supply_now") or request.args.get("supply_90d")
-        ) else "CoinGlass"
-        if not supply_now and not supply_90d:
-            source = "User input"
-        supply_meta = {
-            "source": source,
-            "status": cg.get("status", "INSUFFICIENT"),
-            "warning": cg.get("warning"),
-            "totalSupply": total_supply,
-        }
+    # Supply selalu diambil otomatis dari CoinGlass. Tidak menerima input manual.
+    cg = coinglass.resolve_supply(symbol)
+    supply_now = cg.get("circulatingNow")
+    supply_90d = cg.get("circulating90dAgo")
+    supply_meta: dict[str, Any] = {
+        "source": "CoinGlass",
+        "status": cg.get("status", "INSUFFICIENT"),
+        "warning": cg.get("warning"),
+        "totalSupply": cg.get("totalSupply"),
+    }
     try:
         result = analyze(symbol, supply_now, supply_90d, supply_meta=supply_meta)
         return jsonify(result)
