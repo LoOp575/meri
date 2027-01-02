@@ -190,7 +190,8 @@ function startLive(symbol){
  refreshLive(symbol);
  liveTimer=setInterval(()=>refreshLive(symbol),15000);
 }
-\nasync function load(){
+
+async function load(){
  const pathMatch=location.pathname.match(/^\/review\/([A-Z0-9]{3,30})\/?$/i);
  const symbol=(pathMatch?decodeURIComponent(pathMatch[1]):$("symbol").value).trim().toUpperCase();if(!/^[A-Z0-9]{3,30}$/.test(symbol)){$("status").textContent="Invalid symbol";return}
  $("symbol").value=symbol;$("load").disabled=true;$("load").textContent="Analyzing…";$("status").textContent="Fetching closed futures candles…";$("app").classList.add("loading");
