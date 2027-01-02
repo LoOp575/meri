@@ -83,6 +83,8 @@ def test_swmp_analyze_returns_manual_research_payload(monkeypatch):
     assert body["derivatives"]["fundingSamples"] == 90
     assert "manual" in body["model"]["scanner"].lower()
     assert body["warnings"] == []
+    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
+    assert body["pumpEstimate"].get("capApplied") is None
     # exchangeInfo kini ter-cache, tidak dipanggil ulang.
     assert swmp_routes._EXCHANGE_CACHE.get() is not None
 
