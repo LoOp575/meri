@@ -1,54 +1,49 @@
-"""Supply-weighted, coin-specific SWMP pump-capacity model.
+"""Supply-weighted SWMP model.
 
-The estimate is an empirical response extrapolation, not a price guarantee.
-There is deliberately no fixed upper cap on the resulting percentage.
+Core estimate is driven by spot-market net taker buying relative to circulating
+supply, adjusted by spot turnover. Futures flow is reported separately and is
+never counted as spot token accumulation. There is no fixed pump-percentage cap.
 """
 from __future__ import annotations
 
-from statistics import median
+import math
 from typing import Any, Sequence
 
-FUTURES_DEMAND_WEIGHT = 0.10
-MIN_CALIBRATION_SAMPLES = 10
 DAY_MS = 86_400_000
 
 
 def _f(value: Any) -> float:
     try:
         out = float(value)
-        return out if out == out and abs(out) != float("inf") else 0.0
+        return out if math.isfinite(out) else 0.0
     except (TypeError, ValueError):
         return 0.0
 
 
-def _supply_for_day(current: float, old: float, index: int, total: int) -> float:
-    if total <= 1:
-        return current
-    # Linear interpolation is only an estimate between the two observed supply
-    # snapshots. The response reports this assumption explicitly.
-    return old + (current - old) * (index / (total - 1))
+def _parts(row: Sequence[Any] | None) -> dict[str, float]:
+    """Binance kline: base vol [5], quote vol [7], taker buy base [9], quote [10]."""
+    if row is None or len(row) < 11:
+        return {"volumeBase": 0.0, "volumeQuote": 0.0,
+                "buyBase": 0.0, "buyQuote": 0.0,
+                "sellBase": 0.0, "sellQuote": 0.0,
+                "netBuyBase": 0.0, "netBuyQuote": 0.0}
+    base, quote = max(0.0, _f(row[5])), max(0.0, _f(row[7]))
+    buy_base, buy_quote = max(0.0, _f(row[9])), max(0.0, _f(row[10]))
+    sell_base, sell_quote = max(0.0, base - buy_base), max(0.0, quote - buy_quote)
+    return {
+        "volumeBase": base, "volumeQuote": quote,
+        "buyBase": buy_base, "buyQuote": buy_quote,
+        "sellBase": sell_base, "sellQuote": sell_quote,
+        "netBuyBase": buy_base - sell_base,
+        "netBuyQuote": buy_quote - sell_quote,
+    }
 
 
-def _daily_parts(row: Sequence[Any]) -> tuple[float, float, float, float]:
-    """Return base volume, quote volume, taker-buy base, taker-buy quote."""
-    if len(row) < 11:
-        return 0.0, 0.0, 0.0, 0.0
-    return _f(row[5]), _f(row[7]), _f(row[9]), _f(row[10])
-
-
-def _net_base(row: Sequence[Any]) -> float:
-    base, _, buy_base, _ = _daily_parts(row)
-    return 2.0 * buy_base - base
-
-
-def _weighted_net_base(spot_row: Sequence[Any] | None, futures_row: Sequence[Any] | None) -> float:
-    spot_net = _net_base(spot_row) if spot_row is not None else 0.0
-    futures_net = _net_base(futures_row) if futures_row is not None else 0.0
-    return spot_net + FUTURES_DEMAND_WEIGHT * futures_net
-
-
-def _median(values: list[float]) -> float | None:
-    return float(median(values)) if values else None
+def _latest_live(rows: Sequence[Sequence[Any]] | None, now_ms: int):
+    for row in reversed(list(rows or [])):
+        if len(row) > 6 and int(_f(row[6])) >= now_ms:
+            return row
+    return None
 
 
 def calculate_maximum_pump(
@@ -60,122 +55,69 @@ def calculate_maximum_pump(
     futures_klines: Sequence[Sequence[Any]] | None,
     now_ms: int,
 ) -> dict[str, Any]:
-    """Estimate next-24h upside from today's net demand and the coin's own history.
+    """Calculate a supply-weighted pressure estimate from the current daily flow.
 
-    Historical feature: weighted net-buy base units / interpolated circulating
-    supply. Historical response: next daily candle high / current close - 1.
-    The median response-per-demand coefficient is applied to today's live
-    weighted net-buy/supply pressure. No percentage cap is applied.
+    D = positive spot net-buy base / circulating supply
+    T = spot total base volume / circulating supply
+    SWMP% = D * (1 + T) * 100
+
+    Futures net flow remains an independent derivative-pressure observation.
+    It is not blended into spot demand because futures contracts do not directly
+    represent spot token accumulation. Historical supply is required to validate
+    the 90-day supply context, not to invent a future-price response coefficient.
     """
     supply = _f(circulating_now)
     old_supply = _f(circulating_90d_ago)
     if price <= 0 or supply <= 0 or old_supply <= 0:
-        return {"status": "DATA_INSUFFICIENT", "reason": "Harga dan dua titik circulating supply wajib valid."}
-
-    spot_rows = list(spot_klines or [])
-    futures_rows = list(futures_klines or [])
-
-    def closed(rows: list[Sequence[Any]]) -> list[Sequence[Any]]:
-        return [r for r in rows if len(r) > 6 and int(_f(r[6])) < now_ms]
-
-    spot_closed, futures_closed = closed(spot_rows), closed(futures_rows)
-    if len(futures_closed) < MIN_CALIBRATION_SAMPLES + 2:
-        return {"status": "DATA_INSUFFICIENT", "reason": "Histori futures tertutup belum cukup untuk kalibrasi."}
-
-    # Today's currently forming candle is preferred. If exchange returns only
-    # closed candles, today's live demand cannot be estimated safely.
-    spot_live = next((r for r in reversed(spot_rows) if len(r) > 6 and int(_f(r[6])) >= now_ms), None)
-    futures_live = next((r for r in reversed(futures_rows) if len(r) > 6 and int(_f(r[6])) >= now_ms), None)
-    if futures_live is None:
-        return {"status": "DATA_INSUFFICIENT", "reason": "Candle futures hari ini belum tersedia."}
-
-    live_supply = supply
-    spot_base, spot_quote, spot_buy_base, spot_buy_quote = _daily_parts(spot_live) if spot_live else (0.0, 0.0, 0.0, 0.0)
-    futures_base, futures_quote, futures_buy_base, futures_buy_quote = _daily_parts(futures_live)
-    spot_sell_base = max(0.0, spot_base - spot_buy_base)
-    futures_sell_base = max(0.0, futures_base - futures_buy_base)
-    spot_net_base = 2.0 * spot_buy_base - spot_base
-    futures_net_base = 2.0 * futures_buy_base - futures_base
-    effective_net_base = spot_net_base + FUTURES_DEMAND_WEIGHT * futures_net_base
-    demand_pressure = effective_net_base / live_supply
-    turnover = (spot_base + FUTURES_DEMAND_WEIGHT * futures_base) / live_supply
-
-    # Pair closed daily observations by date. For each day i, use the next
-    # day's high as the realized upside response to day-i demand.
-    spot_by_open = {int(_f(r[0])): r for r in spot_closed if len(r) > 10}
-    futures_by_open = {int(_f(r[0])): r for r in futures_closed if len(r) > 10}
-    common = sorted(set(futures_by_open))
-    if len(common) < MIN_CALIBRATION_SAMPLES + 2:
-        return {"status": "DATA_INSUFFICIENT", "reason": "Tanggal historis futures tidak cukup."}
-
-    # Align spot candles by exact daily open timestamp. Missing spot days are
-    # treated as no separately observed spot contribution, never fabricated.
-    sample_coefficients: list[float] = []
-    sample_turnovers: list[float] = []
-    sample_pressures: list[float] = []
-    count = len(common)
-    for i in range(count - 1):
-        ts = common[i]
-        row_f = futures_by_open[ts]
-        next_f = futures_by_open[common[i + 1]]
-        row_s = spot_by_open.get(ts)
-        close = _f(row_f[4])
-        next_high = _f(next_f[2])
-        if close <= 0 or next_high <= 0:
-            continue
-        hist_supply = _supply_for_day(old_supply, supply, i, count)
-        if hist_supply <= 0:
-            continue
-        net_units = _weighted_net_base(row_s, row_f)
-        pressure = net_units / hist_supply
-        base_vol = _daily_parts(row_f)[0] + FUTURES_DEMAND_WEIGHT * (_daily_parts(row_s)[0] if row_s else 0.0)
-        turnover_i = base_vol / hist_supply
-        realized_upside = max(0.0, next_high / close - 1.0)
-        if pressure > 0 and realized_upside > 0 and turnover_i > 0:
-            sample_coefficients.append(realized_upside / pressure)
-            sample_pressures.append(pressure)
-            sample_turnovers.append(turnover_i)
-
-    if len(sample_coefficients) < MIN_CALIBRATION_SAMPLES:
         return {
             "status": "DATA_INSUFFICIENT",
-            "reason": f"Hanya {len(sample_coefficients)} sampel historis positif; minimal {MIN_CALIBRATION_SAMPLES}.",
-            "calibrationSamples": len(sample_coefficients),
+            "reason": "Circulating supply sekarang dan 90 hari lalu wajib tersedia otomatis dari CoinGlass.",
+            "capApplied": False,
         }
 
-    response_coefficient = _median(sample_coefficients)
-    if response_coefficient is None or response_coefficient <= 0:
-        return {"status": "DATA_INSUFFICIENT", "reason": "Koefisien respons historis tidak valid."}
+    spot = _parts(_latest_live(spot_klines, now_ms))
+    futures = _parts(_latest_live(futures_klines, now_ms))
+    if spot["volumeBase"] <= 0 and futures["volumeBase"] <= 0:
+        return {
+            "status": "DATA_INSUFFICIENT",
+            "reason": "Candle perdagangan live Spot dan Futures belum tersedia.",
+            "capApplied": False,
+        }
+    if spot["volumeBase"] <= 0:
+        return {
+            "status": "DATA_INSUFFICIENT",
+            "reason": "Data candle Spot live tidak tersedia; futures tidak boleh dianggap akumulasi token Spot.",
+            "spot": spot, "futures": futures, "capApplied": False,
+        }
 
-    # No clipping: unusually strong demand can produce an estimate >100% or
-    # >1000%. The UI must show this as a model estimate, not a guarantee.
-    estimated_return = response_coefficient * max(0.0, demand_pressure)
-    estimated_price = price * (1.0 + estimated_return)
+    market_cap = price * supply
+    demand_ratio = max(0.0, spot["netBuyBase"]) / supply
+    turnover_ratio = spot["volumeBase"] / supply
+    pump_ratio = demand_ratio * (1.0 + turnover_ratio)
+    estimated_price = price * (1.0 + pump_ratio)
+
+    futures_net_ratio = futures["netBuyBase"] / supply if supply else 0.0
+    supply_growth_90d = supply / old_supply - 1.0
     return {
-        "status": "CALIBRATED" if spot_live is not None else "FUTURES_ONLY",
-        "estimatedPumpPct": estimated_return * 100.0,
+        "status": "CALCULATED",
+        "estimatedPumpPct": pump_ratio * 100.0,
         "estimatedMaxPrice": estimated_price,
         "currentPrice": price,
-        "demandPressurePct": demand_pressure * 100.0,
-        "turnoverPct": turnover * 100.0,
-        "effectiveNetBuyBase": effective_net_base,
-        "spot": {
-            "volumeBase": spot_base, "volumeQuote": spot_quote,
-            "takerBuyBase": spot_buy_base, "takerSellBase": spot_sell_base,
-            "netBuyBase": spot_net_base,
-        },
-        "futures": {
-            "volumeBase": futures_base, "volumeQuote": futures_quote,
-            "takerBuyBase": futures_buy_base, "takerSellBase": futures_sell_base,
-            "netBuyBase": futures_net_base,
-            "demandWeight": FUTURES_DEMAND_WEIGHT,
-        },
-        "calibrationSamples": len(sample_coefficients),
-        "responseCoefficient": response_coefficient,
-        "historicalDemandMedianPct": (_median(sample_pressures) or 0.0) * 100.0,
-        "historicalTurnoverMedianPct": (_median(sample_turnovers) or 0.0) * 100.0,
-        "supplyInterpolation": "Linear between CoinGlass circulating supply snapshots at -90D and now.",
+        "circulatingSupply": supply,
+        "marketCap": market_cap,
+        "spotDemandPctOfSupply": demand_ratio * 100.0,
+        "spotTurnoverPctOfSupply": turnover_ratio * 100.0,
+        "spotNetBuyQuote": spot["netBuyQuote"],
+        "spotNetBuyBase": spot["netBuyBase"],
+        "futuresNetBuyQuote": futures["netBuyQuote"],
+        "futuresNetBuyBase": futures["netBuyBase"],
+        "futuresNetPressurePctOfSupply": futures_net_ratio * 100.0,
+        "spot": spot,
+        "futures": futures,
+        "supplyGrowth90dPct": supply_growth_90d * 100.0,
+        "formula": "100 * max(spot_net_buy_base / circulating_supply, 0) * (1 + spot_volume_base / circulating_supply)",
+        "futuresTreatment": "Separate derivative pressure; not counted as spot token accumulation.",
         "capApplied": False,
-        "horizon": "next 24h high, calibrated from historical daily candles",
-        "warning": "Empirical research estimate, not a guaranteed price target. Thin liquidity, news, and large orders can change the outcome.",
+        "horizon": "Current 24H flow pressure snapshot",
+        "warning": "Supply-weighted pressure estimate, not a guaranteed future price. It assumes observed spot net buying and turnover persist; order-book depth and liquidity can materially change realized price impact.",
     }
