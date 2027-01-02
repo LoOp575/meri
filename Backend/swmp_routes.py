@@ -331,7 +331,7 @@ def analyze(
         now_ms=now_ms,
     )
     if supply_validation != "VALID":
-        pump = {"status": "DATA_INSUFFICIENT", "reason": supply_warning}
+        pump = {**pump, "status": "DATA_INSUFFICIENT", "reason": supply_warning}
     market_cap = mid * supply_now if supply_now else None
     swv = base_30 / supply_now * 100 if supply_now else None
     supply_net_pressure = net_base / supply_now * 100 if supply_now else None
