@@ -10,7 +10,7 @@
 <div class="field"><label for="symbol">Futures symbol</label><input id="symbol" value="MAGMAUSDT" maxlength="30" autocomplete="off" required></div>
 <button class="btn" id="run">ANALYZE COIN ↗</button></form>
 <div class="status" id="status">Masukkan simbol koin yang ingin dianalisis. Supply akan diambil otomatis.</div>
-<div class="warning">Kamu hanya memasukkan simbol koin. Circulating supply sekarang, supply 90 hari lalu, dan total supply diambil otomatis dari CoinGlass. Jika data supply tidak tersedia atau tidak valid, SWMP menampilkan DATA INSUFFICIENT.</div></section>
+<div class="warning">Kamu hanya memasukkan simbol koin. Circulating supply saat ini dan total supply (jika tersedia) diambil otomatis dari CoinGlass. Jika data supply tidak tersedia atau tidak valid, SWMP menampilkan DATA INSUFFICIENT.</div></section>
 <section id="results" class="hidden">
 <div class="grid" id="metrics"></div>
 <section class="panel" style="margin-top:14px"><h2 class="section-title">MAXIMUM PUMP ESTIMATE · HASIL UTAMA</h2><div id="scenarios"></div><div class="warning">Tidak ada batas persentase buatan. Estimasi dihitung dari net buy Spot relatif terhadap circulating supply, dikalikan penyesuaian turnover Spot. Futures ditampilkan terpisah dan tidak dianggap akumulasi token Spot.</div></section>
@@ -47,8 +47,8 @@ function render(d){
  $("metrics").innerHTML=[
  metric("LAST PRICE",num(d.price,8),d.symbol),
  metric("24H SPOT NET BUY",usd(p.spotNetBuyQuote),"Supply-weighted demand",p.spotNetBuyQuote>=0?"green":"red"),
- metric("24H SPOT TURNOVER",num(p.spotTurnoverPctOfSupply,4)+"%","Spot volume / circulating supply"),
- metric("30D QUOTE VOLUME",usd(v.quote30dUsdt),"Growth "+pct(v.quoteGrowth)),
+ metric("24H SPOT TURNOVER",num(p.spotTurnoverPctOfSupply,4)+"%","24H Spot volume / circulating supply"),
+ metric("24H QUOTE VOLUME",usd(v.quote30dUsdt),"Growth "+pct(v.quoteGrowth)),
  metric("FUTURES NET BUY",usd(p.futuresNetBuyQuote),"Derivative pressure, separate",p.futuresNetBuyQuote>=0?"green":"red"),
  metric("OI VALUE CHANGE",pct(der.oiChange),der.oiSamples+" daily samples",der.oiChange==null?"":der.oiChange>=0?"green":"yellow"),
  metric("AVG FUNDING",pct(der.fundingMean),"Latest "+pct(der.fundingLatest)),
@@ -57,11 +57,11 @@ function render(d){
  ].join("");
  if(p.estimatedPumpPct!==undefined && p.estimatedPumpPct!==null){
   const tone=p.estimatedPumpPct>0?"green":p.estimatedPumpPct<0?"red":"yellow";
-  $("scenarios").innerHTML='<article class="metric" style="min-height:150px"><div class="k">ESTIMATED MAXIMUM PUMP · NEXT 24H</div><div class="v '+tone+'" style="font-size:38px">'+(p.estimatedPumpPct>=0?"+":"")+num(p.estimatedPumpPct,2)+'%</div><div class="hint">Estimated price: '+num(p.estimatedMaxPrice,10)+' · Current: '+num(p.currentPrice,10)+'</div><div class="hint">Calibration samples: '+num(p.calibrationSamples,0)+' · Status: '+p.status+' · No fixed pump cap</div></article>';
+  $("scenarios").innerHTML='<article class="metric" style="min-height:150px"><div class="k">ESTIMATED MAXIMUM PUMP · CURRENT 24H</div><div class="v '+tone+'" style="font-size:38px">'+(p.estimatedPumpPct>=0?"+":"")+num(p.estimatedPumpPct,2)+'%</div><div class="hint">Estimated price: '+num(p.estimatedMaxPrice,10)+' · Current: '+num(p.currentPrice,10)+'</div><div class="hint">Calibration samples: '+num(p.calibrationSamples,0)+' · Status: '+p.status+' · No fixed pump cap</div></article>';
  }else{
   $("scenarios").innerHTML='<div class="warning"><b>'+ (p.status||"DATA_INSUFFICIENT") +'</b> · '+(p.reason||"Supply or historical flow data is not sufficient for a valid estimate.")+'</div>';
  }
- $("supplyRows").innerHTML=row("Circulating supply now",s.circulatingNow?num(s.circulatingNow,0):"N/A")+row("Circulating supply 90D ago",s.circulating90dAgo?num(s.circulating90dAgo,0):"N/A")+row("Total supply (info)",s.totalSupply?num(s.totalSupply,0):"N/A")+row("Supply source",s.source||"CoinGlass")+row("Supply inflation 90D",pct(s.growth90d))+row("30D base volume growth",pct(v.baseGrowth))+row("30D quote volume growth",pct(v.quoteGrowth))+row("30D price return",pct(v.priceReturn30d))+row("Supply status",s.status)+row("Supply validation",s.validation||"N/A")+(s.warning?row("Supply warning",s.warning):"");
+ $("supplyRows").innerHTML=row("Circulating supply now",s.circulatingNow?num(s.circulatingNow,0):"N/A")+row("Total supply",s.circulating90dAgo?num(s.circulating90dAgo,0):"N/A")+row("Total supply (info)",s.totalSupply?num(s.totalSupply,0):"N/A")+row("Supply source",s.source||"CoinGlass")+row("Supply inflation 90D",pct(s.growth90d))+row("30D base volume growth",pct(v.baseGrowth))+row("30D quote volume growth",pct(v.quoteGrowth))+row("30D price return",pct(v.priceReturn30d))+row("Supply status",s.status)+row("Supply validation",s.validation||"N/A")+(s.warning?row("Supply warning",s.warning):"");
  $("flowRows").innerHTML=row("Spot volume",usd(p.spot&&p.spot.volumeQuote))+row("Spot buy",usd(p.spot&&p.spot.buyQuote))+row("Spot sell",usd(p.spot&&p.spot.sellQuote))+row("Spot net buy",usd(p.spotNetBuyQuote))+row("Futures volume",usd(p.futures&&p.futures.volumeQuote))+row("Futures buy",usd(p.futures&&p.futures.buyQuote))+row("Futures sell",usd(p.futures&&p.futures.sellQuote))+row("Futures net buy",usd(p.futuresNetBuyQuote))+row("Futures treatment",p.futuresTreatment||"Separate");
  $("depthRows").innerHTML=Object.entries(d.liquidity.depth).map(([k,x])=>row("±"+k, "Ask "+usd(x.askUsdt)+" · Bid "+usd(x.bidUsdt))).join("")+row("Best bid",num(d.liquidity.bestBid,8))+row("Best ask",num(d.liquidity.bestAsk,8));
  $("modelRows").innerHTML=row("Pump model status",p.status||"DATA_INSUFFICIENT")+row("Formula",p.formula||"N/A")+row("Spot demand / supply",p.spotDemandPctOfSupply===undefined?"N/A":num(p.spotDemandPctOfSupply,4)+"%")+row("Spot turnover / supply",p.spotTurnoverPctOfSupply===undefined?"N/A":num(p.spotTurnoverPctOfSupply,4)+"%")+row("Futures treatment",p.futuresTreatment||"N/A")+row("Horizon",p.horizon||"N/A")+row("Hard cap applied",p.capApplied===false?"NO":"N/A")+row("Model note",p.warning||p.reason||"Per-coin historical response calibration")+(d.warnings&&d.warnings.length?row("Data warnings",d.warnings.join(" · ")):"");
