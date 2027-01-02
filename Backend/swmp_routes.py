@@ -207,6 +207,7 @@ def analyze(
             f_raw = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1d", "limit": 100})
             f_futures_hourly = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1h", "limit": 25})
             f_spot = pool.submit(spot_klines)
+            f_spot_history = pool.submit(client.get, "https://api.binance.com/api/v3/klines", params={"symbol": symbol, "interval": "1d", "limit": 32})
             f_oi = pool.submit(optional, "/futures/data/openInterestHist", {"symbol": symbol, "period": "1d", "limit": 30})
             f_funding = pool.submit(optional, "/fapi/v1/fundingRate", {"symbol": symbol, "limit": 1000})
             f_ticker = pool.submit(_get, client, "/fapi/v1/ticker/24hr", {"symbol": symbol})
@@ -216,6 +217,15 @@ def analyze(
             raw = f_raw.result()
             futures_hourly_raw = f_futures_hourly.result()
             spot_raw = f_spot.result()
+            try:
+                spot_history_response = f_spot_history.result()
+                spot_history_response.raise_for_status()
+                spot_history_raw = spot_history_response.json()
+                if not isinstance(spot_history_raw, list):
+                    spot_history_raw = []
+            except Exception as exc:
+                warnings.append(f"Binance Spot historical klines unavailable: {exc}")
+                spot_history_raw = []
             oi_rows = f_oi.result() or []
             funding_rows = f_funding.result() or []
             ticker = f_ticker.result()
@@ -256,6 +266,14 @@ def analyze(
         price_return_30 = close / _safe_float(candles[-31][4], close) - 1 if _safe_float(candles[-31][4]) > 0 else 0.0
 
         spot_closed = [k for k in spot_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
+        spot_history_closed = [k for k in spot_history_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
+        spot_history_30d = spot_history_closed[-30:]
+        spot_price_return_30d = (
+            _safe_float(spot_history_30d[-1][4]) / _safe_float(spot_history_30d[0][4]) - 1
+            if len(spot_history_30d) >= 30 and _safe_float(spot_history_30d[0][4]) > 0 else None
+        )
+        spot_quote_volume_30d = sum(_safe_float(k[7]) for k in spot_history_30d)
+        spot_net_buy_base_30d = sum(2 * _safe_float(k[9]) - _safe_float(k[5]) for k in spot_history_30d)
         spot_30 = spot_closed[-24:]
         futures_hourly_closed = [k for k in futures_hourly_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
         futures_24h = futures_hourly_closed[-24:]
@@ -352,7 +370,10 @@ def analyze(
             "netBuyBase": spot_net_base_30 if spot_30 else None,
             "netBuyUsdt": spot_net_quote_30 if spot_30 else None,
             "spotCandles24h": len(spot_30),
-            "priceReturn30d": price_return_30
+            "priceReturn30d": spot_price_return_30d,
+            "historySamples30d": len(spot_history_30d),
+            "quoteVolume30dUsdt": spot_quote_volume_30d if spot_history_30d else None,
+            "netBuyBase30d": spot_net_buy_base_30d if spot_history_30d else None
         },
         "derivatives": {
             "oiValueFirstUsdt": oi_first or None, "oiValueLastUsdt": oi_last or None,
@@ -364,7 +385,8 @@ def analyze(
             "futuresTakerBuyBase30d": buy_base_30,
             "futuresTakerSellBase30d": sell_base_30,
             "futuresNetBuyBase30d": net_base,
-            "futuresNetBuyQuote30dUsdt": net_quote
+            "futuresNetBuyQuote30dUsdt": net_quote,
+            "futuresPriceReturn30d": price_return_30
         },
         "liquidity": {
             "depth": depth_stats,
