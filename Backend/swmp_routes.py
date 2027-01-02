@@ -308,8 +308,8 @@ def analyze(
         },
         "volume": {
             "source": "Binance Spot",
-            "base30d": spot_base_30 if spot_30 else None,
-            "quote30dUsdt": spot_quote_30 if spot_30 else None,
+            "base24h": spot_base_30 if spot_30 else None,
+            "quote24hUsdt": spot_quote_30 if spot_30 else None,
             "takerBuyBase": spot_buy_base_30 if spot_30 else None,
             "takerSellBase": spot_sell_base_30 if spot_30 else None,
             "takerBuyQuoteUsdt": spot_buy_quote_30 if spot_30 else None,
@@ -317,7 +317,7 @@ def analyze(
             "netBuyBase": spot_net_base_30 if spot_30 else None,
             "netBuyUsdt": spot_net_quote_30 if spot_30 else None,
             "spotCandles24h": len(spot_30),
-            "quoteGrowth": None, "priceReturn30d": price_return_30
+            "priceReturn30d": price_return_30
         },
         "derivatives": {
             "oiValueFirstUsdt": oi_first or None, "oiValueLastUsdt": oi_last or None,
