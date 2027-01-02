@@ -18,9 +18,11 @@ import httpx
 from flask import Blueprint, jsonify, request, send_from_directory
 
 try:  # package import
+    from .swmp_model import calculate_maximum_pump
     from . import coinglass
 except ImportError:  # top-level entrypoint (Backend/ sebagai cwd, Vercel)
     import coinglass
+    from swmp_model import calculate_maximum_pump
 
 swmp_bp = Blueprint("swmp", __name__)
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
@@ -175,13 +177,30 @@ def analyze(
                 warnings.append(f"{path}: {exc.message}")
                 return None
 
-        with ThreadPoolExecutor(max_workers=5) as pool:
+        def spot_klines() -> list:
+            try:
+                response = client.get(
+                    "https://api.binance.com/api/v3/klines",
+                    params={"symbol": symbol, "interval": "1d", "limit": 100},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, list):
+                    raise ValueError("Respons Binance Spot klines bukan array.")
+                return payload
+            except Exception as exc:
+                warnings.append(f"Binance Spot klines: {exc}")
+                return []
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
             f_raw = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1d", "limit": 100})
+            f_spot = pool.submit(spot_klines)
             f_oi = pool.submit(optional, "/futures/data/openInterestHist", {"symbol": symbol, "period": "1d", "limit": 30})
             f_funding = pool.submit(optional, "/fapi/v1/fundingRate", {"symbol": symbol, "limit": 1000})
             f_ticker = pool.submit(_get, client, "/fapi/v1/ticker/24hr", {"symbol": symbol})
             f_depth = pool.submit(_get, client, "/fapi/v1/depth", {"symbol": symbol, "limit": 1000})
             raw = f_raw.result()
+            spot_raw = f_spot.result()
             oi_rows = f_oi.result() or []
             funding_rows = f_funding.result() or []
             ticker = f_ticker.result()
@@ -239,6 +258,20 @@ def analyze(
     )
     total_supply = meta.get("totalSupply")
     supply_growth = _growth(supply_now, supply_90d) if supply_now and supply_90d else None
+    supply_validation = "VALID"
+    if supply_now and total_supply and supply_now > total_supply:
+        supply_validation = "INVALID_CIRCULATING_EXCEEDS_TOTAL"
+        supply_warning = "Circulating supply melebihi total supply; estimasi pump dinonaktifkan."
+    pump = calculate_maximum_pump(
+        price=mid,
+        circulating_now=supply_now if supply_validation == "VALID" else None,
+        circulating_90d_ago=supply_90d,
+        spot_klines=spot_raw,
+        futures_klines=raw,
+        now_ms=now_ms,
+    )
+    if supply_validation != "VALID":
+        pump = {"status": "DATA_INSUFFICIENT", "reason": supply_warning}
     market_cap = mid * supply_now if supply_now else None
     swv = base_30 / supply_now * 100 if supply_now else None
     supply_net_pressure = net_base / supply_now * 100 if supply_now else None
@@ -254,13 +287,14 @@ def analyze(
         })
 
     return {
-        "ok": True, "symbol": symbol, "source": "Binance USD-M Futures",
+        "ok": True, "symbol": symbol, "source": "Binance Spot + USD-M Futures",
         "asOf": int(time.time() * 1000), "price": mid, "closedCandles": len(candles),
         "periodDays": 30, "supply": {
             "circulatingNow": supply_now, "circulating90dAgo": supply_90d,
             "totalSupply": total_supply,
             "growth90d": supply_growth, "source": supply_source,
             "status": supply_status,
+            "validation": supply_validation,
             "warning": supply_warning,
             "note": "Metrik SWMP memakai circulating supply (bukan total supply) untuk market cap dan turnover.",
         },
@@ -286,6 +320,7 @@ def analyze(
             "bestAsk": _safe_float(asks[0][0]) if asks else None,
             "warning": "Snapshot order book dapat berubah cepat; kedalaman hanya sampai rentang yang tersedia."
         },
+        "pumpEstimate": pump,
         "scenarios": target_rows,
         "warnings": warnings,
         "model": {
