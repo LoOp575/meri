@@ -91,9 +91,10 @@ def test_swmp_analyze_returns_auto_supply_payload(monkeypatch):
     assert body["derivatives"]["oiSamples"] == 30
     assert body["derivatives"]["fundingSamples"] == 90
     assert "manual" in body["model"]["scanner"].lower()
-    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
+    assert body["pumpEstimate"]["status"] == "CALCULATED"
+    assert body["volume"]["source"] == "Binance Spot"
+    assert body["volume"]["spotCandles30d"] > 0
     assert body["warnings"] == []
-    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
     # exchangeInfo kini ter-cache, tidak dipanggil ulang.
     assert swmp_routes._EXCHANGE_CACHE.get() is not None
 
@@ -184,4 +185,6 @@ def test_swmp_autofills_supply_from_coinglass(monkeypatch):
     assert body["supply"]["circulatingNow"] == 10_000_000.0
     assert body["supply"]["circulatingNow"] == 10_000_000.0
     assert body["supply"]["totalSupply"] == 20_000_000.0
-    assert body["volume"]["swvPct"] is not None
+    assert body["volume"]["source"] == "Binance Spot"
+    assert body["volume"]["spotCandles30d"] > 0
+    assert body["pumpEstimate"]["status"] == "CALCULATED"
