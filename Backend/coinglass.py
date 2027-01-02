@@ -122,7 +122,7 @@ def _get(client: httpx.Client, path: str, params: dict[str, Any] | None = None) 
 
 
 def fetch_circulating_history(symbol_base: str) -> dict[str, Any]:
-    """Ambil circulating_supply sekarang dan ~90 hari lalu dari market-data-history."""
+    """Ambil circulating_supply terbaru saja; SWMP tidak memakai histori supply 90 hari."""
     sym = symbol_base.upper().strip()
     cached = CACHE.get(f"hist:{sym}")
     if cached is not None:
@@ -151,17 +151,10 @@ def fetch_circulating_history(symbol_base: str) -> dict[str, Any]:
         raise CoinGlassError(f"Data circulating_supply kosong untuk {sym}.", "NOT_FOUND")
     rows.sort(key=lambda pair: pair[0])
     now_ts, now_supply = rows[-1]
-    target_ts = now_ts - 90 * DAY_MS
-    oldest = rows[0][0]
-    # Pilih titik terdekat ke 90 hari lalu; toleransi ±3 hari agar jujur.
-    closest = min(rows, key=lambda pair: abs(pair[0] - target_ts))
-    supply_90d = closest[1] if abs(closest[0] - target_ts) <= 3 * DAY_MS else None
     result = {
         "symbol": sym,
         "circulatingNow": now_supply,
-        "circulating90dAgo": supply_90d,
         "lastDataTs": now_ts,
-        "daysAvailable": max(0, int((now_ts - oldest) / DAY_MS)),
     }
     CACHE.set(f"hist:{sym}", result)
     return result
@@ -195,21 +188,14 @@ def resolve_supply(symbol: str) -> dict[str, Any]:
         "source": "coinglass",
         "status": "INSUFFICIENT",
         "circulatingNow": None,
-        "circulating90dAgo": None,
         "totalSupply": None,
         "warning": None,
     }
     try:
         hist = fetch_circulating_history(base)
         out["circulatingNow"] = hist["circulatingNow"]
-        out["circulating90dAgo"] = hist["circulating90dAgo"]
         out["lastDataTs"] = hist["lastDataTs"]
-        out["status"] = "AVAILABLE" if hist["circulating90dAgo"] else "PARTIAL"
-        if not hist["circulating90dAgo"]:
-            out["warning"] = (
-                f"CoinGlass hanya punya {hist['daysAvailable']} hari riwayat untuk {base}; "
-                "data 90 hari belum tersedia otomatis sehingga estimasi pump dinonaktifkan."
-            )
+        out["status"] = "AVAILABLE" if hist.get("circulatingNow", 0) > 0 else "INSUFFICIENT"
         try:
             out["totalSupply"] = fetch_total_supply(base)
         except CoinGlassError:
