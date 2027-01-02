@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from flask import Blueprint, jsonify, request, send_from_directory
+import httpx
 
 try:  # package import in tests; top-level import when Backend/Server.py is entrypoint
     from .cyt_engine.analysis_engine import analyze_symbol
@@ -14,12 +15,14 @@ try:  # package import in tests; top-level import when Backend/Server.py is entr
     from .cyt_engine.history_engine import build_history
     from .cyt_engine.binance_client import BinanceFuturesClient
     from .cyt_engine.scanner_engine import classify_analysis
+    from .cyt_engine.live_pressure import build_live_pressure
 except ImportError:  # pragma: no cover - deployment entrypoint compatibility
     from cyt_engine.analysis_engine import analyze_symbol
     from cyt_engine.data_pipeline import CYTDataPipeline
     from cyt_engine.history_engine import build_history
     from cyt_engine.binance_client import BinanceFuturesClient
     from cyt_engine.scanner_engine import classify_analysis
+    from cyt_engine.live_pressure import build_live_pressure
 
 cyt_bp = Blueprint("cyt_review", __name__, url_prefix="/api/cyt")
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
@@ -169,6 +172,38 @@ def cyt_scan_batch():
         return jsonify(asyncio.run(run_batch()))
     except Exception as exc:
         return _error(f"CYT market scan gagal: {exc}", 502)
+
+
+def _load_live_market(symbol: str) -> dict[str, Any]:
+    """Fetch the currently forming daily kline and last traded price for Review only."""
+    base = "https://fapi.binance.com/fapi/v1"
+    with httpx.Client(timeout=8.0, headers={"accept": "application/json", "user-agent": "MERI-Review-Live/1.0"}) as client:
+        klines_response = client.get(
+            f"{base}/klines",
+            params={"symbol": symbol, "interval": "1d", "limit": 35},
+        )
+        klines_response.raise_for_status()
+        raw_klines = klines_response.json()
+        price_response = client.get(
+            f"{base}/ticker/price",
+            params={"symbol": symbol},
+        )
+        price_response.raise_for_status()
+        last_price = float(price_response.json()["price"])
+    return build_live_pressure(symbol, raw_klines, last_price)
+
+
+@cyt_bp.get("/live/<symbol>")
+def cyt_review_live(symbol: str):
+    """Review-only provisional live pressure; does not call or modify Scanner."""
+    symbol = symbol.strip().upper()
+    if not SYMBOL_RE.fullmatch(symbol):
+        return _error("Invalid futures symbol.")
+    try:
+        return jsonify(_load_live_market(symbol))
+    except Exception as exc:
+        return _error(f"Live Review data unavailable: {exc}", 502)
+
 
 @cyt_bp.get("/review")
 def cyt_review():
