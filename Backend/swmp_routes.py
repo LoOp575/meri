@@ -226,6 +226,17 @@ def analyze(
         nbf = net_quote / quote_30 if quote_30 > 0 else 0.0
         price_return_30 = close / _safe_float(candles[-31][4], close) - 1 if _safe_float(candles[-31][4]) > 0 else 0.0
 
+        spot_closed = [k for k in spot_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
+        spot_30 = spot_closed[-30:]
+        spot_quote_30 = sum(_safe_float(k[7]) for k in spot_30)
+        spot_base_30 = sum(_safe_float(k[5]) for k in spot_30)
+        spot_buy_quote_30 = sum(_safe_float(k[10]) for k in spot_30)
+        spot_buy_base_30 = sum(_safe_float(k[9]) for k in spot_30)
+        spot_sell_quote_30 = max(0.0, spot_quote_30 - spot_buy_quote_30)
+        spot_sell_base_30 = max(0.0, spot_base_30 - spot_buy_base_30)
+        spot_net_quote_30 = spot_buy_quote_30 - spot_sell_quote_30
+        spot_net_base_30 = spot_buy_base_30 - spot_sell_base_30
+
         oi_rows = sorted(oi_rows, key=lambda x: int(x.get("timestamp", 0))) if isinstance(oi_rows, list) else []
         oi_first = _safe_float(oi_rows[0].get("sumOpenInterestValue")) if oi_rows else 0.0
         oi_last = _safe_float(oi_rows[-1].get("sumOpenInterestValue")) if oi_rows else 0.0
@@ -299,20 +310,29 @@ def analyze(
             "note": "Metrik SWMP memakai circulating supply (bukan total supply) untuk market cap dan turnover.",
         },
         "volume": {
-            "base30d": base_30, "basePrev30d": base_prev, "baseGrowth": _growth(base_30, base_prev),
-            "quote30dUsdt": quote_30, "quotePrev30dUsdt": quote_prev,
-            "quoteGrowth": _growth(quote_30, quote_prev), "priceReturn30d": price_return_30,
-            "takerBuyBase": buy_base_30, "takerSellBase": sell_base_30,
-            "takerBuyQuoteUsdt": buy_quote_30, "takerSellQuoteUsdt": sell_quote_30,
-            "netBuyBase": net_base, "netBuyUsdt": net_quote, "netBuyRatio": nbf,
-            "swvPct": swv, "netPressureSupplyPct": supply_net_pressure,
-            "supplyAdjustedNetPressurePct": sanp
+            "source": "Binance Spot",
+            "base30d": spot_base_30 if spot_30 else None,
+            "quote30dUsdt": spot_quote_30 if spot_30 else None,
+            "takerBuyBase": spot_buy_base_30 if spot_30 else None,
+            "takerSellBase": spot_sell_base_30 if spot_30 else None,
+            "takerBuyQuoteUsdt": spot_buy_quote_30 if spot_30 else None,
+            "takerSellQuoteUsdt": spot_sell_quote_30 if spot_30 else None,
+            "netBuyBase": spot_net_base_30 if spot_30 else None,
+            "netBuyUsdt": spot_net_quote_30 if spot_30 else None,
+            "spotCandles30d": len(spot_30),
+            "quoteGrowth": None, "priceReturn30d": price_return_30
         },
         "derivatives": {
             "oiValueFirstUsdt": oi_first or None, "oiValueLastUsdt": oi_last or None,
             "oiChange": oi_growth, "oiSamples": len(oi_rows),
             "fundingLatest": funding_last, "fundingMean": funding_avg,
-            "fundingSamples": len(funding_rows)
+            "fundingSamples": len(funding_rows),
+            "futuresVolume30dBase": base_30,
+            "futuresVolume30dQuoteUsdt": quote_30,
+            "futuresTakerBuyBase30d": buy_base_30,
+            "futuresTakerSellBase30d": sell_base_30,
+            "futuresNetBuyBase30d": net_base,
+            "futuresNetBuyQuote30dUsdt": net_quote
         },
         "liquidity": {
             "depth": depth_stats,
