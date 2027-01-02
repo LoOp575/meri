@@ -13,6 +13,8 @@
 .panel{padding:16px;margin-bottom:14px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.panelhead h2{font-size:13px;margin:0;letter-spacing:.4px}.sub{font-size:11px;color:var(--muted)}.chartbox{height:280px;position:relative}.chartbox.small{height:220px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.verdict{display:inline-flex;padding:5px 10px;border-radius:8px;font-size:11px;font-weight:900;letter-spacing:.7px;background:#203147;color:var(--cyan)}.verdict.LONG{background:#103c32;color:var(--green)}.verdict.AVOID{background:#451f2b;color:var(--red)}.verdict.WATCH{background:#40351d;color:var(--yellow)}
 .details{display:grid;grid-template-columns:1fr 1fr;gap:14px}.list{padding:0;margin:0;list-style:none}.list li{padding:9px 0;border-bottom:1px solid #203147;color:#c5d2e0;font-size:12px}.list li:last-child{border:0}.kv{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #203147;font-size:12px}.kv span:first-child{color:var(--muted)}.foot{color:#71869e;font-size:10px;text-align:center;padding:14px}
 .loading{opacity:.5;pointer-events:none}.error{color:var(--red);font-size:12px}.empty{display:grid;place-items:center;height:100%;color:var(--muted);font-size:12px}
+.review-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}.backlink{color:var(--cyan);text-decoration:none;font-weight:800;font-size:12px}.review-title{font-size:25px;font-weight:900;margin:5px 0}.review-meta{color:var(--muted);font-size:11px}.dna-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.dna-card{border:1px solid var(--line);background:#0d1927;border-radius:13px;padding:14px}.dna-letter{font-size:10px;font-weight:900;letter-spacing:1.4px}.dna-value{font-size:24px;font-weight:900;margin:7px 0 3px}.dna-name{font-size:12px;font-weight:800}.dna-desc{font-size:11px;color:var(--muted);margin-top:6px}.dna-bar{height:5px;background:#23354a;border-radius:8px;overflow:hidden;margin-top:10px}.dna-bar i{display:block;height:100%;border-radius:8px}.review-block{margin-top:14px}.review-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.filter-item{padding:10px;border-radius:9px;background:#0d1927;border:1px solid var(--line);font-size:11px}.filter-item b{display:block;margin-bottom:3px}.filter-pass{color:var(--green)}.filter-fail{color:var(--yellow)}.review-link{display:inline-flex;color:var(--cyan);font-weight:900;text-decoration:none;border:1px solid #31516b;padding:5px 9px;border-radius:7px}.review-link:hover{background:#173047}.detail-mode #scannerPanel,.detail-mode .toolbar{display:none}.review-panel{display:none}.detail-mode .review-panel{display:block}
+@media(max-width:700px){.dna-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.review-filters{grid-template-columns:1fr}}
 @media(max-width:900px){.metrics{grid-template-columns:repeat(3,1fr)}.grid2,.details{grid-template-columns:1fr}}
 @media(max-width:560px){.shell{padding:16px 12px 28px}.top{align-items:flex-start}.topright{display:none}.metrics{grid-template-columns:repeat(2,1fr);gap:8px}.metric{padding:12px;min-height:88px}.metric .v{font-size:21px}.chartbox{height:230px}.chartbox.small{height:195px}.status{width:100%;margin:0}.toolbar{gap:8px}}
 </style>
@@ -40,6 +42,19 @@
   <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:820px;font-size:12px"><thead><tr style="color:var(--muted);text-align:left"><th style="padding:10px">SYMBOL</th><th>VERDICT</th><th>PRICE</th><th>Q_DR</th><th>S_DR</th><th>P_ACC</th><th>ORGANIC</th><th>REASON</th></tr></thead><tbody id="watchRows"><tr><td colspan="8" class="sub" style="padding:14px">Belum ada hasil WATCH.</td></tr></tbody></table></div>
  </section>
  <div class="sub" style="margin-top:10px">Koin yang tidak memenuhi verdict LONG tidak masuk daftar Qualified. WATCH ditampilkan terpisah. P_acc/P_BAD tetap skor heuristik asli, bukan probabilitas terkalibrasi.</div>
+</section>
+
+<section class="panel review-panel" id="reviewPanel">
+ <div class="review-head"><div><a class="backlink" href="/api/cyt/ui">← BACK TO SCANNER</a><div class="eyebrow" style="margin-top:14px">CYT ASSET INTELLIGENCE</div><div class="review-title" id="reviewSymbol">COIN REVIEW</div><div class="review-meta" id="reviewMeta">Loading original CYT analysis…</div></div><span class="verdict" id="reviewVerdict">LOADING</span></div>
+ <div class="metrics" style="margin:18px 0 0">
+  <article class="metric"><div class="k">ORGANIC DEMAND</div><div class="v tone-cyan" id="dnaOrganic">--</div><div class="hint">30d unit-volume growth</div></article>
+  <article class="metric"><div class="k">BUY PRESSURE</div><div class="v tone-yellow" id="dnaBuy">--</div><div class="hint">Taker-buy base share</div></article>
+  <article class="metric"><div class="k">DEMAND ACCELERATION</div><div class="v tone-cyan" id="dnaAccel">--</div><div class="hint">Change vs prior 30d growth</div></article>
+  <article class="metric"><div class="k">FLOW STABILITY</div><div class="v tone-green" id="dnaStability">--</div><div class="hint">Participation stability factor</div></article>
+  <article class="metric"><div class="k">LAST PRICE</div><div class="v" id="dnaPrice">--</div><div class="hint">Latest closed daily candle</div></article>
+ </div>
+ <div class="review-block"><div class="panelhead"><div><h2>CYT DNA PROFILE</h2><div class="sub">Four derived feature dimensions · values from original CYT analysis</div></div><span class="sub">A · C · G · T</span></div><div class="dna-grid" id="dnaGrid"></div></div>
+ <div class="review-block grid2"><article class="panel"><div class="panelhead"><h2>WHY THIS VERDICT</h2></div><ul class="list" id="reviewReasons"></ul></article><article class="panel"><div class="panelhead"><h2>FILTER & RISK AUDIT</h2></div><div class="review-filters" id="reviewFilters"></div><ul class="list" id="exitTriggers" style="margin-top:10px"></ul></article></div>
 </section>
 
 <section class="metrics">
@@ -71,6 +86,25 @@ function draw(id,type,data,opts={}){if(charts[id])charts[id].destroy();charts[id
 function dateLabel(x){return x?new Date(Number(x)).toLocaleDateString("id-ID",{day:"2-digit",month:"short"}):"--"}
 function paint(data){
  const a=data.analysis,h=data.history,series=h.series||[],s=a.scores,f=a.features;
+ const symbol=(data.symbol||a.symbol||"").toUpperCase();
+ if(location.pathname.startsWith("/review/")) $("app").classList.add("detail-mode");
+ $("reviewSymbol").textContent=symbol+" · REVIEW";
+ $("reviewMeta").textContent="BINANCE USDⓈ-M FUTURES · 1D · "+data.closedCandles+" CLOSED CANDLES · ORIGINAL CYT ENGINE";
+ $("reviewVerdict").textContent=a.verdict;$("reviewVerdict").className="verdict "+a.verdict;
+ $("dnaOrganic").textContent=pct(f.gOrganic);$("dnaBuy").textContent=pct(f.cashConversion);
+ $("dnaAccel").textContent=pct(f.acceleration);$("dnaStability").textContent=fmt(f.flowStability,3);
+ $("dnaPrice").textContent=Number(a.price).toLocaleString("en-US",{maximumFractionDigits:8});
+ const dna=[
+  {letter:"A",name:"Organic Demand",value:f.gOrganic,display:pct(f.gOrganic),color:"#ff7185",desc:"Pertumbuhan volume unit 30 hari dibanding 30 hari sebelumnya. Positif berarti permintaan organik bertumbuh."},
+  {letter:"C",name:"Buy Pressure",value:f.cashConversion,display:pct(f.cashConversion),color:"#f4c76a",desc:"Porsi volume taker-buy terhadap total volume. Di atas 50% menunjukkan dominasi pembelian agresif."},
+  {letter:"G",name:"Demand Acceleration",value:f.acceleration,display:pct(f.acceleration),color:"#65a9ff",desc:"Perubahan pertumbuhan organik dibanding blok 30 hari sebelumnya. Positif berarti laju permintaan meningkat."},
+  {letter:"T",name:"Flow Stability",value:f.flowStability,display:fmt(f.flowStability,3),color:"#39d99a",desc:"Faktor kestabilan partisipasi transaksi. Nilai mendekati 1 menunjukkan penurunan partisipasi tidak semakin tajam."}
+ ];
+ $("dnaGrid").innerHTML=dna.map(d=>{const n=Number(d.value);const width=Number.isFinite(n)?Math.max(2,Math.min(100,Math.abs(n)*100)):0;return '<article class="dna-card"><div class="dna-letter" style="color:'+d.color+'">'+d.letter+' · DNA DIMENSION</div><div class="dna-value">'+d.display+'</div><div class="dna-name">'+d.name+'</div><div class="dna-desc">'+d.desc+'</div><div class="dna-bar"><i style="width:'+width+'%;background:'+d.color+'"></i></div></article>'}).join("");
+ $("reviewReasons").innerHTML=(a.reasons||[]).map(x=>"<li>"+escapeHtml(x)+"</li>").join("")||"<li>No explanation returned.</li>";
+ const filterLabels={billingDistortion:"Reported-volume distortion",lowQualityGrowth:"Low-quality price growth",redFlagExcluded:"Abnormal-event exclusion",belowVwap:"Price below VWAP-20",aboveBlowoffCap:"Organic growth above cap"};
+ $("reviewFilters").innerHTML=Object.entries(a.filters||{}).map(([key,value])=>'<div class="filter-item"><b>'+escapeHtml(filterLabels[key]||key)+'</b><span class="'+(value?'filter-fail':'filter-pass')+'">'+(value?'TRIGGERED':'CLEAR')+'</span></div>').join("");
+ const exits=a.exitTriggers||[];$("exitTriggers").innerHTML=exits.length?exits.map(x=>"<li>Exit watch: "+escapeHtml(x)+"</li>").join(""):"<li>No original CYT exit trigger is active.</li>";
  $("qdr").textContent=fmt(s.Q_DR);$("sdr").textContent=fmt(s.S_DR);$("pacc").textContent=pct(s.P_acc,1);$("sfile").textContent=fmt(s.S_FILE);$("pbad").textContent=pct(s.P_BAD,1);
  $("qdr").className="v tone-cyan";$("sdr").className="v tone-cyan";$("pacc").className="v tone-green";$("sfile").className="v "+(s.S_FILE>=60?"tone-red":"tone-yellow");$("pbad").className="v "+(s.P_BAD>=.6?"tone-red":"tone-yellow");
  $("lastprice").textContent=Number(a.price).toLocaleString("en-US",{maximumFractionDigits:8});$("bars").textContent=data.closedCandles+" closed candles";
@@ -101,7 +135,8 @@ function paint(data){
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function load(){
- const symbol=$("symbol").value.trim().toUpperCase();if(!/^[A-Z0-9]{3,30}$/.test(symbol)){$("status").textContent="Invalid symbol";return}
+ const pathMatch=location.pathname.match(/^\/review\/([A-Z0-9]{3,30})\/?$/i);
+ const symbol=(pathMatch?decodeURIComponent(pathMatch[1]):$("symbol").value).trim().toUpperCase();if(!/^[A-Z0-9]{3,30}$/.test(symbol)){$("status").textContent="Invalid symbol";return}
  $("symbol").value=symbol;$("load").disabled=true;$("load").textContent="Analyzing…";$("status").textContent="Fetching closed futures candles…";$("app").classList.add("loading");
  try{
   const res=await fetch("/api/cyt/review?symbol="+encodeURIComponent(symbol),{headers:{Accept:"application/json"}});
@@ -110,6 +145,7 @@ async function load(){
  }catch(e){$("status").innerHTML='<span class="error">'+escapeHtml(e.message)+'</span>'}
  finally{$("load").disabled=false;$("load").textContent="Analyze market ↗";$("app").classList.remove("loading")}
 }
+if(location.pathname.startsWith("/review/")){$("app").classList.add("detail-mode");$("symbol").value=decodeURIComponent(location.pathname.split("/").filter(Boolean).pop()||"BTCUSDT");}
 $("load").addEventListener("click",load);$("symbol").addEventListener("keydown",e=>{if(e.key==="Enter")load()});
 load();
 </script>
@@ -131,7 +167,7 @@ load();
    document.getElementById("watchTableCount").textContent=watchlist.length+" COINS";
    const rowHtml=(items,kind,emptyText)=>items.length?items.map(x=>{
      const reasons=Array.isArray(x.reasons)&&x.reasons.length?x.reasons.join(" · "):(kind==="LONG"?"Seluruh kriteria verdict LONG terpenuhi.":"Belum memenuhi kriteria verdict LONG.");
-     return '<tr style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800">'+esc(x.symbol)+'</td><td><span class="verdict '+kind+'">'+kind+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td><td style="min-width:240px;max-width:420px;white-space:normal;color:var(--muted)">'+esc(reasons)+'</td></tr>';
+     return '<tr style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800"><a class="review-link" href="/review/'+encodeURIComponent(x.symbol)+'">'+esc(x.symbol)+'</a></td><td><span class="verdict '+kind+'">'+kind+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td><td style="min-width:240px;max-width:420px;white-space:normal;color:var(--muted)">'+esc(reasons)+'</td></tr>';
    }).join(""):'<tr><td colspan="8" class="sub" style="padding:14px">'+emptyText+'</td></tr>';
    document.getElementById("qualifiedRows").innerHTML=rowHtml(qualified,"LONG","Belum ada koin QUALIFIED pada hasil pemindaian ini.");
    document.getElementById("watchRows").innerHTML=rowHtml(watchlist,"WATCH","Belum ada koin WATCH pada hasil pemindaian ini.");

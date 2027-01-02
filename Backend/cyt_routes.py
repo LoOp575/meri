@@ -60,6 +60,15 @@ def cyt_review_ui():
     return send_from_directory(ui_dir, "index.html")
 
 
+@cyt_bp.get("/review/<symbol>")
+def cyt_review_page(symbol: str):
+    """Serve the coin-specific Review route; the client fetches live CYT data."""
+    if not SYMBOL_RE.fullmatch(symbol.upper()):
+        return _error("Invalid futures symbol.")
+    ui_dir = Path(__file__).resolve().parent / "cyt_ui"
+    return send_from_directory(ui_dir, "index.html")
+
+
 @cyt_bp.get("/health")
 def cyt_health():
     return jsonify({
