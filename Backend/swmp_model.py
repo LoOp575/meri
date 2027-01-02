@@ -129,11 +129,17 @@ def calculate_maximum_pump(*, price: float, circulating_now: float | None,
     positive_net_buy_base = max(0.0, spot["netBuyBase"])
     current_imbalance = positive_net_buy / spot["volumeQuote"]
     liquidity_multiplier = 1.0 + positive_net_buy / ask_depth
+    futures_imbalance = (
+        futures["netBuyQuote"] / futures["volumeQuote"]
+        if futures["volumeQuote"] > 0 else 0.0
+    )
+    # Derivatives can amplify or oppose price pressure, but never become Spot accumulation.
+    derivatives_multiplier = max(0.0, 1.0 + futures_imbalance) if futures["volumeQuote"] > 0 else 1.0
     supply_demand_ratio = positive_net_buy_base / supply if supply > 0 else 0.0
     supply_turnover_ratio = spot["volumeBase"] / supply if supply > 0 else 0.0
     # Supply is a dynamic per-coin modifier when available, never a required input.
     supply_multiplier = 1.0 + supply_demand_ratio * (1.0 + supply_turnover_ratio)
-    estimated_log_return = calibration["responseBeta"] * current_imbalance * liquidity_multiplier * supply_multiplier
+    estimated_log_return = calibration["responseBeta"] * current_imbalance * liquidity_multiplier * supply_multiplier * derivatives_multiplier
     try:
         estimated_pump_pct = math.expm1(estimated_log_return) * 100.0
     except OverflowError:
@@ -148,10 +154,12 @@ def calculate_maximum_pump(*, price: float, circulating_now: float | None,
         "currentPrice": price,
         "currentSpotImbalance": current_imbalance,
         "liquidityMultiplier": liquidity_multiplier,
+        "futuresImbalance": futures_imbalance if futures["volumeQuote"] > 0 else None,
+        "derivativesMultiplier": derivatives_multiplier,
         "supplyDemandRatio": supply_demand_ratio if supply > 0 else None,
         "supplyTurnoverRatio": supply_turnover_ratio if supply > 0 else None,
         "supplyMultiplier": supply_multiplier,
-        "formula": "100 * (exp(beta75_coin * SpotImbalance * LiquidityMultiplier * SupplyMultiplier) - 1); SupplyMultiplier = 1 + (max(SpotNetBuyBase,0)/CirculatingSupply) * (1 + SpotVolumeBase/CirculatingSupply), or 1 when supply unavailable",
+        "formula": "100 * (exp(beta75_coin * SpotImbalance * LiquidityMultiplier * SupplyMultiplier * DerivativesMultiplier) - 1); DerivativesMultiplier = max(0, 1 + FuturesNetBuyQuote/FuturesQuoteVolume), or 1 when Futures data unavailable",
         "horizon": "Next 24H capacity estimate from current closed 24H Spot flow",
         "calibrationMethod": "75th percentile of positive daily log-price-return / Spot taker-imbalance ratios for this coin",
         "warning": "Estimasi kapasitas tekanan pump, bukan jaminan harga atau target trading. Supply hanya menjadi bobot tambahan jika tersedia; Futures tetap terpisah.",
