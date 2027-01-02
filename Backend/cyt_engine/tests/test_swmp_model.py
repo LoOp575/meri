@@ -34,3 +34,19 @@ def test_rolling_zscore_waits_for_full_window_and_handles_zero_variance():
 def test_rolling_zscore_uses_prior_window():
     score = rolling_zscore(5, [1, 2, 3, 4], minimum=4)
     assert score is not None and score > 2
+
+
+from Backend.swmp_model import temporal_contraction, directional_persistence
+
+
+def test_temporal_contraction_weights_newest_sample_more_heavily():
+    result = temporal_contraction([10, 0, 0], ticks=3, alpha=0.5)
+    assert 0 < result < 10
+
+
+def test_directional_persistence_requires_full_window_and_counts_neutral():
+    assert directional_persistence([1] * 9, ticks=10) == 0.0
+    assert directional_persistence([1] * 7 + [-1] * 2 + [0], ticks=10) == 0.5
+    assert directional_persistence([1] * 7 + [-1] * 3, ticks=10) == 0.4
+    assert directional_persistence([1] * 8 + [-1] * 2, ticks=10) == 0.6
+    assert directional_persistence([1] * 7 + [-1] + [1] * 2, ticks=10) == 0.8
