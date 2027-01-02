@@ -20,8 +20,10 @@ from flask import Blueprint, jsonify, request, send_from_directory
 try:  # package import
     from .swmp_model import calculate_maximum_pump
     from . import binance_client
+    from .swmp_data_center import build_coin_data
 except ImportError:  # top-level entrypoint (Backend/ sebagai cwd, Vercel)
     import binance_client
+    from swmp_data_center import build_coin_data
     from swmp_model import calculate_maximum_pump
 
 swmp_bp = Blueprint("swmp", __name__)
@@ -166,7 +168,7 @@ def analyze(
 ) -> dict[str, Any]:
     warnings: list[str] = []
     with httpx.Client(timeout=DEFAULT_TIMEOUT, headers=binance_client.request_headers()) as client:
-        _contract(client, symbol)
+        contract_info = _contract(client, symbol)
 
         # Endpoint independen diambil paralel agar tidak melewati batas waktu serverless.
         def optional(path: str, params: dict[str, Any] | None = None) -> Any:
@@ -349,6 +351,13 @@ def analyze(
     return {
         "ok": True, "symbol": symbol, "source": "Binance Spot + USD-M Futures",
         "asOf": int(time.time() * 1000), "price": mid, "closedCandles": len(candles),
+        "coinData": build_coin_data(
+            symbol=symbol, contract=contract_info, spot_ticker=spot_ticker,
+            futures_ticker=ticker, oi_rows=oi_rows,
+            spot_available=bool(spot_raw), spot_depth=spot_depth,
+            futures_depth=depth, fetched_at=int(time.time() * 1000),
+            warnings=warnings,
+        ),
         "binanceAuth": binance_client.credential_status(),
         "periodDays": 30, "supply": {
             "circulatingNow": supply_now,
