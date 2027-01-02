@@ -15,6 +15,13 @@ Meridian CYT Review & Research backend.
 
 Semua harga/volume berasal dari endpoint publik Binance — **tanpa kunci API, tanpa order/trading, tanpa data demo**.
 
+### Suplai untuk SWMP (opsional: CoinGlass)
+SWMP memakai **circulating supply** (bukan total supply) untuk market cap & turnover. Bila kolom suplai dikosongkan, aplikasi akan mengambil otomatis dari CoinGlass v4 jika environment variable `COINGLASS_API_KEY` diset (header `CG-API-KEY`, plan **Startup+**):
+- `/api/coin/market-data-history?symbol=<BASE>` → circulating supply sekarang & 90 hari lalu
+- `/api/coin/unlock-list` → `total_supply` sebagai informasi tambahan
+
+Tanpa key / plan tidak mengizinkan / simbol tidak ada, SWMP **tidak menebak angka** dan menandai status `INSUFFICIENT`/`UNAVAILABLE` serta pesan jujur; input manual tetap tersedia.
+
 ## Rumus utama (CYT v1, `Backend/cyt_engine/screening.py`)
 
 - `Q_DR` = `score100(g_pos · s_flow · max(1+q_ret,0) · (1+c_cash), 0.45)`, dengan `g_pos = pos_sat(g_org)`.

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090e18"><title>MERI · SWMP Analysis</title>
+<style>
+:root{color-scheme:dark;--bg:#090e18;--panel:#101a29;--panel2:#142235;--line:#26394f;--muted:#91a5bb;--text:#e9f1fa;--cyan:#55d6e8;--green:#39d99a;--yellow:#f4c76a;--red:#ff7185}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% -10%,#1b3851 0,transparent 38%),var(--bg);color:var(--text);font:14px/1.5 Inter,system-ui,sans-serif}.shell{max-width:1200px;margin:auto;padding:22px 16px 40px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.eyebrow{font-size:10px;letter-spacing:2px;color:var(--cyan);font-weight:900}.title{font-size:24px;font-weight:900;margin:3px 0}.muted,.hint{color:var(--muted);font-size:11px}.link{color:var(--cyan);text-decoration:none;font-weight:800}.panel,.metric{background:linear-gradient(145deg,#121f30,#0d1725);border:1px solid var(--line);border-radius:14px}.panel{padding:16px;margin-bottom:14px}.form{display:grid;grid-template-columns:1.1fr 1fr 1fr auto;gap:10px;align-items:end}.field label{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}.field input{width:100%;height:42px;background:#091321;border:1px solid #30465e;border-radius:9px;padding:0 11px;color:var(--text);font-weight:700}.btn{height:42px;border:0;border-radius:9px;background:var(--cyan);color:#06121b;font-weight:900;padding:0 18px;cursor:pointer}.btn:disabled{opacity:.6}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.metric{padding:13px;min-height:92px}.k{font-size:10px;color:var(--muted);font-weight:900;letter-spacing:.8px}.v{font-size:21px;font-weight:900;margin-top:8px;overflow-wrap:anywhere}.green{color:var(--green)}.yellow{color:var(--yellow)}.red{color:var(--red)}.section-title{font-size:13px;font-weight:900;margin:0 0 10px}.row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #203147;font-size:12px}.row:last-child{border:0}.row span:first-child{color:var(--muted)}.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}.table{width:100%;border-collapse:collapse;font-size:12px}.table th,.table td{text-align:right;padding:9px;border-bottom:1px solid #203147}.table th:first-child,.table td:first-child{text-align:left}.status{font-size:12px;color:var(--muted);margin-top:10px}.warning{border-left:3px solid var(--yellow);padding:9px 11px;background:#241f16;color:#e9d6a7;border-radius:5px;font-size:11px;margin-top:10px}.empty{color:var(--muted);padding:20px;text-align:center}.hidden{display:none}
+@media(max-width:760px){.form{grid-template-columns:1fr 1fr}.form .field:first-child{grid-column:span 2}.form button{grid-column:span 2}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}}@media(max-width:380px){.grid{grid-template-columns:1fr 1fr}.v{font-size:18px}}
+</style></head><body><main class="shell">
+<header class="top"><div><div class="eyebrow">MERIDIAN QUANT SYSTEM · RESEARCH MODULE</div><div class="title">SWMP · Supply-Weighted Market Pressure</div><div class="muted">Analisis manual satu koin · Binance USDⓈ-M Futures · 90D context / 30D flow</div></div><a class="link" href="/api/cyt/ui">← CYT SCANNER OTOMATIS ↗</a></header>
+<section class="panel"><form class="form" id="form">
+<div class="field"><label for="symbol">Futures symbol</label><input id="symbol" value="GUSDT" maxlength="30" autocomplete="off" required></div>
+<div class="field"><label for="supplyNow">Circulating supply sekarang</label><input id="supplyNow" type="number" min="0" step="any" placeholder="Opsional, unit koin"></div>
+<div class="field"><label for="supplyOld">Circulating supply 90 hari lalu</label><input id="supplyOld" type="number" min="0" step="any" placeholder="Opsional, unit koin"></div>
+<button class="btn" id="run">ANALYZE COIN ↗</button></form>
+<div class="status" id="status">Masukkan satu simbol. Scanner otomatis tidak dijalankan.</div>
+<div class="warning">Metrik memakai <b>circulating supply</b> (bukan total supply). Kosongkan kedua kolom suplai untuk mengambil otomatis dari CoinGlass bila <code>COINGLASS_API_KEY</code> diset (plan Startup+); jika tidak, isi manual dari sumber tokenomics tepercaya. Tanpa dua titik data, metrik berbobot suplai dan inflasi 90 hari ditandai tidak tersedia, bukan ditebak.</div></section>
+<section id="results" class="hidden">
+<div class="grid" id="metrics"></div>
+<section class="panel" style="margin-top:14px"><h2 class="section-title">TARGET PRICE & MARKET-CAP SCENARIOS</h2><div id="scenarios"></div><div class="warning">Tambahan market cap bukan jumlah USDT yang harus masuk. Harga dapat bergerak dengan modal berbeda tergantung order book, market makers, dan likuiditas yang muncul.</div></section>
+<div class="two">
+<section class="panel"><h2 class="section-title">SUPPLY & ORGANIC TURNOVER</h2><div id="supplyRows"></div></section>
+<section class="panel"><h2 class="section-title">ORDER FLOW & DERIVATIVES</h2><div id="flowRows"></div></section>
+</div>
+<div class="two">
+<section class="panel"><h2 class="section-title">ORDER BOOK DEPTH SNAPSHOT</h2><div id="depthRows"></div></section>
+<section class="panel"><h2 class="section-title">MODEL STATUS & INTERPRETATION</h2><div id="modelRows"></div></section>
+</div>
+</section></main>
+<script>
+const $=id=>document.getElementById(id);
+const num=(v,d=2)=>v===null||v===undefined||!Number.isFinite(Number(v))?"N/A":Number(v).toLocaleString("en-US",{maximumFractionDigits:d});
+const pct=v=>v===null||v===undefined?"N/A":(Number(v)*100).toFixed(2)+"%";
+const usd=v=>v===null||v===undefined?"N/A":"$"+num(v,0);
+function metric(label,value,hint="",tone=""){return '<article class="metric"><div class="k">'+label+'</div><div class="v '+tone+'">'+value+'</div><div class="hint">'+hint+'</div></article>'}
+function row(k,v){return '<div class="row"><span>'+k+'</span><b>'+v+'</b></div>'}
+$("form").addEventListener("submit",async e=>{
+ e.preventDefault();const symbol=$("symbol").value.trim().toUpperCase();const now=$("supplyNow").value.trim();const old=$("supplyOld").value.trim();
+ $("run").disabled=true;$("status").textContent="Mengambil candle, order flow, OI, funding, dan order book…";
+ $("results").classList.add("hidden");
+ try{
+  const q=new URLSearchParams({symbol});if(now)q.set("supply_now",now);if(old)q.set("supply_90d",old);
+  const res=await fetch("/api/swmp/analyze?"+q.toString());const data=await res.json();if(!res.ok||!data.ok)throw new Error(data.error||"Analisis gagal");
+  render(data);$("status").textContent="Data berhasil diambil · "+new Date(data.asOf).toLocaleString()+(data.warnings&&data.warnings.length?" · ⚠ "+data.warnings.length+" data derivatif tidak tersedia":"");
+ }catch(err){$("status").textContent="Gagal: "+err.message}
+ finally{$("run").disabled=false}
+});
+function render(d){
+ const v=d.volume,s=d.supply,der=d.derivatives;
+ $("results").classList.remove("hidden");
+ $("metrics").innerHTML=[
+ metric("LAST PRICE",num(d.price,8),d.symbol),
+ metric("30D BASE VOLUME",num(v.base30d,0), "Growth "+pct(v.baseGrowth)),
+ metric("30D QUOTE VOLUME",usd(v.quote30dUsdt),"Growth "+pct(v.quoteGrowth)),
+ metric("NET TAKER BUY",usd(v.netBuyUsdt),"NBF "+pct(v.netBuyRatio),v.netBuyUsdt>=0?"green":"red"),
+ metric("OI VALUE CHANGE",pct(der.oiChange),der.oiSamples+" daily samples",der.oiChange==null?"":der.oiChange>=0?"green":"yellow"),
+ metric("AVG FUNDING",pct(der.fundingMean),"Latest "+pct(der.fundingLatest)),
+ metric("SUPPLY TURNOVER",s.status==="AVAILABLE"?num(v.swvPct)+"%":"N/A","30D base volume / circulating supply"),
+ metric("SUPPLY-ADJ NET PRESSURE",s.status==="AVAILABLE"?num(v.supplyAdjustedNetPressurePct)+"%":"N/A","Net buy / circulating market cap")
+ ].join("");
+ $("scenarios").innerHTML='<table class="table"><thead><tr><th>Target</th><th>Target price</th><th>Δ market cap</th><th>Target market cap</th></tr></thead><tbody>'+d.scenarios.map(x=>'<tr><td>+'+num(x.targetPct,0)+'%</td><td>'+num(x.targetPrice,8)+'</td><td>'+usd(x.marketCapIncreaseUsdt)+'</td><td>'+usd(x.targetMarketCapUsdt)+'</td></tr>').join("")+'</tbody></table>';
+ $("supplyRows").innerHTML=row("Circulating supply now",s.circulatingNow?num(s.circulatingNow,0):"N/A")+row("Circulating supply 90D ago",s.circulating90dAgo?num(s.circulating90dAgo,0):"N/A")+row("Total supply (info)",s.totalSupply?num(s.totalSupply,0):"N/A")+row("Supply source",s.source||"User input")+row("Supply inflation 90D",pct(s.growth90d))+row("30D base volume growth",pct(v.baseGrowth))+row("30D quote volume growth",pct(v.quoteGrowth))+row("30D price return",pct(v.priceReturn30d))+row("Supply status",s.status)+(s.warning?row("Supply warning",s.warning):"");
+ $("flowRows").innerHTML=row("Taker buy USDT",usd(v.takerBuyQuoteUsdt))+row("Taker sell USDT",usd(v.takerSellQuoteUsdt))+row("Net buy USDT",usd(v.netBuyUsdt))+row("Net buy base",num(v.netBuyBase,0))+row("Open interest value",usd(der.oiValueLastUsdt))+row("Funding samples",num(der.fundingSamples,0));
+ $("depthRows").innerHTML=Object.entries(d.liquidity.depth).map(([k,x])=>row("±"+k, "Ask "+usd(x.askUsdt)+" · Bid "+usd(x.bidUsdt))).join("")+row("Best bid",num(d.liquidity.bestBid,8))+row("Best ask",num(d.liquidity.bestAsk,8));
+ $("modelRows").innerHTML=row("Status",d.model.status)+row("Scanner",d.model.scanner||"TIDAK ADA — manual satu koin")+row("Upside probability","NOT CALIBRATED")+row("Sustainability probability","NOT CALIBRATED")+row("30D price return",pct(v.priceReturn30d))+row("Market impact", "Needs calibrated depth/flow history")+row("Interpretation",v.netBuyUsdt>0?"Net taker-buy positive":"Net taker-buy non-positive")+(d.warnings&&d.warnings.length?row("Data warnings",d.warnings.join(" · ")):"");
+}
+</script></body></html>

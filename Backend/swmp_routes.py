@@ -1,0 +1,357 @@
+"""Standalone SWMP research engine. It never imports or modifies CYT formulas.
+
+SWMP adalah modul analisis MANUAL satu koin — tidak menjalankan scanner otomatis.
+Scanner otomatis tetap berada di CYT Review (/api/cyt/ui).
+"""
+from __future__ import annotations
+
+import math
+import random
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import httpx
+from flask import Blueprint, jsonify, request, send_from_directory
+
+try:  # package import
+    from . import coinglass
+except ImportError:  # top-level entrypoint (Backend/ sebagai cwd, Vercel)
+    import coinglass
+
+swmp_bp = Blueprint("swmp", __name__)
+SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
+BASE = "https://fapi.binance.com"
+DEFAULT_TIMEOUT = 8.0
+MAX_RETRIES = 2
+EXCHANGE_TTL = 300.0
+
+
+class _ExchangeCache:
+    """Cache exchangeInfo lokal (Vercel ephemeral) agar hemat weight & latency."""
+
+    def __init__(self, ttl: float = EXCHANGE_TTL) -> None:
+        self.ttl = ttl
+        self._ts = 0.0
+        self._info: dict[str, Any] | None = None
+        self._lock = threading.Lock()
+
+    def get(self) -> dict[str, Any] | None:
+        with self._lock:
+            if self._info is not None and time.monotonic() - self._ts < self.ttl:
+                return self._info
+            return None
+
+    def set(self, info: dict[str, Any]) -> None:
+        with self._lock:
+            self._info = info
+            self._ts = time.monotonic()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._info = None
+            self._ts = 0.0
+
+
+_EXCHANGE_CACHE = _ExchangeCache()
+
+
+class SWMPUpstreamError(RuntimeError):
+    """Gagal mengambil data dari Binance, lengkap dengan nama endpoint."""
+
+    def __init__(self, endpoint: str, message: str) -> None:
+        super().__init__(message)
+        self.endpoint = endpoint
+        self.message = message
+
+
+def _get(
+    client: httpx.Client,
+    path: str,
+    params: dict[str, Any] | None = None,
+    *,
+    retries: int = MAX_RETRIES,
+) -> Any:
+    """GET dengan retry/backoff untuk rate-limit, 5xx, timeout, dan network error."""
+    last_error: Exception | None = None
+    retry_after = 1.0
+    for attempt in range(retries + 1):
+        try:
+            response = client.get(f"{BASE}{path}", params=params)
+            if response.status_code in (418, 429):
+                try:
+                    retry_after = float(response.headers.get("Retry-After", "1"))
+                except (ValueError, TypeError):
+                    retry_after = 1.0
+                raise SWMPUpstreamError(path, f"Binance rate limit (HTTP {response.status_code})")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            detail = ""
+            try:
+                payload = exc.response.json()
+                if isinstance(payload, dict) and payload.get("msg"):
+                    detail = f" — {payload['msg']}"
+            except ValueError:
+                pass
+            if status >= 500 and attempt < retries:
+                last_error = SWMPUpstreamError(path, f"HTTP {status}")
+                time.sleep(min(0.3 * (2 ** attempt) + random.random() * 0.1, 2.0))
+                continue
+            raise SWMPUpstreamError(path, f"Binance HTTP {status}{detail}") from exc
+        except (httpx.TimeoutException, httpx.NetworkError, SWMPUpstreamError) as exc:
+            last_error = exc
+            if attempt >= retries:
+                break
+            if isinstance(exc, SWMPUpstreamError) and "rate limit" in str(exc):
+                time.sleep(min(max(retry_after, 1.0), 6.0))
+            else:
+                time.sleep(min(0.3 * (2 ** attempt) + random.random() * 0.1, 2.0))
+    raise SWMPUpstreamError(path, f"upstream gagal: {last_error}") from last_error
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        out = float(value)
+        return out if math.isfinite(out) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _growth(now: float, before: float) -> float | None:
+    return now / before - 1.0 if before > 0 else None
+
+
+def _depth_value(levels: list[list[str]], mid: float, band: float, asks: bool) -> float:
+    total = 0.0
+    for price_s, qty_s in levels:
+        price, qty = _safe_float(price_s), _safe_float(qty_s)
+        if price <= 0 or qty <= 0:
+            continue
+        within = price <= mid * (1 + band) if asks else price >= mid * (1 - band)
+        if within:
+            total += price * qty
+    return total
+
+
+def _contract(client: httpx.Client, symbol: str) -> dict[str, Any]:
+    info = _EXCHANGE_CACHE.get()
+    if info is None:
+        raw = _get(client, "/fapi/v1/exchangeInfo")
+        if not isinstance(raw, dict) or not isinstance(raw.get("symbols"), list):
+            raise SWMPUpstreamError("/fapi/v1/exchangeInfo", "respons exchangeInfo tidak valid.")
+        info = raw
+        _EXCHANGE_CACHE.set(info)
+    contract = next((s for s in info["symbols"] if s.get("symbol") == symbol), None)
+    if (
+        not contract
+        or contract.get("status") != "TRADING"
+        or contract.get("contractType") != "PERPETUAL"
+        or contract.get("quoteAsset") != "USDT"
+    ):
+        raise ValueError("Simbol bukan kontrak USDT-M perpetual aktif di Binance.")
+    return contract
+
+
+def analyze(
+    symbol: str,
+    supply_now: float | None,
+    supply_90d: float | None,
+    supply_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    warnings: list[str] = []
+    with httpx.Client(timeout=DEFAULT_TIMEOUT, headers={"accept": "application/json", "user-agent": "MERI-SWMP/1.0"}) as client:
+        _contract(client, symbol)
+
+        # Endpoint independen diambil paralel agar tidak melewati batas waktu serverless.
+        def optional(path: str, params: dict[str, Any] | None = None) -> Any:
+            try:
+                return _get(client, path, params)
+            except SWMPUpstreamError as exc:
+                warnings.append(f"{path}: {exc.message}")
+                return None
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            f_raw = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1d", "limit": 100})
+            f_oi = pool.submit(optional, "/futures/data/openInterestHist", {"symbol": symbol, "period": "1d", "limit": 30})
+            f_funding = pool.submit(optional, "/fapi/v1/fundingRate", {"symbol": symbol, "limit": 1000})
+            f_ticker = pool.submit(_get, client, "/fapi/v1/ticker/24hr", {"symbol": symbol})
+            f_depth = pool.submit(_get, client, "/fapi/v1/depth", {"symbol": symbol, "limit": 1000})
+            raw = f_raw.result()
+            oi_rows = f_oi.result() or []
+            funding_rows = f_funding.result() or []
+            ticker = f_ticker.result()
+            depth = f_depth.result()
+
+        now_ms = int(time.time() * 1000)
+        candles = [k for k in raw if int(k[6]) < now_ms]
+        if len(candles) < 61:
+            raise ValueError(f"Histori candle tertutup tidak cukup: {len(candles)} tersedia, minimal 61.")
+        candles = candles[-90:]
+        current = candles[-1]
+        close = _safe_float(current[4])
+        quote_30 = sum(_safe_float(k[7]) for k in candles[-30:])
+        quote_prev = sum(_safe_float(k[7]) for k in candles[-60:-30])
+        base_30 = sum(_safe_float(k[5]) for k in candles[-30:])
+        base_prev = sum(_safe_float(k[5]) for k in candles[-60:-30])
+        buy_quote_30 = sum(_safe_float(k[10]) for k in candles[-30:])
+        buy_base_30 = sum(_safe_float(k[9]) for k in candles[-30:])
+        sell_quote_30 = max(0.0, quote_30 - buy_quote_30)
+        sell_base_30 = max(0.0, base_30 - buy_base_30)
+        net_quote = buy_quote_30 - sell_quote_30
+        net_base = buy_base_30 - sell_base_30
+        nbf = net_quote / quote_30 if quote_30 > 0 else 0.0
+        price_return_30 = close / _safe_float(candles[-31][4], close) - 1 if _safe_float(candles[-31][4]) > 0 else 0.0
+
+        oi_rows = sorted(oi_rows, key=lambda x: int(x.get("timestamp", 0))) if isinstance(oi_rows, list) else []
+        oi_first = _safe_float(oi_rows[0].get("sumOpenInterestValue")) if oi_rows else 0.0
+        oi_last = _safe_float(oi_rows[-1].get("sumOpenInterestValue")) if oi_rows else 0.0
+        oi_growth = _growth(oi_last, oi_first)
+        if isinstance(funding_rows, list) and funding_rows:
+            funding_rows = sorted(funding_rows, key=lambda x: int(x.get("fundingTime", 0)))[-90:]
+        else:
+            funding_rows = []
+        funding_avg = sum(_safe_float(x.get("fundingRate")) for x in funding_rows) / len(funding_rows) if funding_rows else None
+        funding_last = _safe_float(funding_rows[-1].get("fundingRate")) if funding_rows else None
+
+        mid = _safe_float(ticker.get("lastPrice"), close)
+        asks, bids = depth.get("asks", []), depth.get("bids", [])
+        depth_stats = {}
+        for band in (0.01, 0.02, 0.05):
+            depth_stats[str(int(band * 100)) + "pct"] = {
+                "askUsdt": _depth_value(asks, mid, band, True),
+                "bidUsdt": _depth_value(bids, mid, band, False),
+            }
+
+    meta = supply_meta or {}
+    supply_source = meta.get("source") or "User input"
+    supply_status = (
+        "AVAILABLE" if supply_now and supply_90d
+        else ("PARTIAL" if supply_now or supply_90d else "INSUFFICIENT")
+    )
+    supply_warning = meta.get("warning") or (
+        None if supply_now and supply_90d
+        else "Masukkan circulating supply sekarang dan 90 hari lalu, atau set COINGLASS_API_KEY. Mesin tidak menebak suplai historis."
+    )
+    total_supply = meta.get("totalSupply")
+    supply_growth = _growth(supply_now, supply_90d) if supply_now and supply_90d else None
+    market_cap = mid * supply_now if supply_now else None
+    swv = base_30 / supply_now * 100 if supply_now else None
+    supply_net_pressure = net_base / supply_now * 100 if supply_now else None
+    sanp = net_quote / market_cap * 100 if market_cap and market_cap > 0 else None
+    target_rows = []
+    for target in (0.19, 0.30, 0.50):
+        target_rows.append({
+            "targetPct": target * 100,
+            "targetPrice": mid * (1 + target),
+            "marketCapIncreaseUsdt": market_cap * target if market_cap else None,
+            "targetMarketCapUsdt": market_cap * (1 + target) if market_cap else None,
+            "note": "Market-cap delta, bukan modal masuk yang dibutuhkan.",
+        })
+
+    return {
+        "ok": True, "symbol": symbol, "source": "Binance USD-M Futures",
+        "asOf": int(time.time() * 1000), "price": mid, "closedCandles": len(candles),
+        "periodDays": 30, "supply": {
+            "circulatingNow": supply_now, "circulating90dAgo": supply_90d,
+            "totalSupply": total_supply,
+            "growth90d": supply_growth, "source": supply_source,
+            "status": supply_status,
+            "warning": supply_warning,
+            "note": "Metrik SWMP memakai circulating supply (bukan total supply) untuk market cap dan turnover.",
+        },
+        "volume": {
+            "base30d": base_30, "basePrev30d": base_prev, "baseGrowth": _growth(base_30, base_prev),
+            "quote30dUsdt": quote_30, "quotePrev30dUsdt": quote_prev,
+            "quoteGrowth": _growth(quote_30, quote_prev), "priceReturn30d": price_return_30,
+            "takerBuyBase": buy_base_30, "takerSellBase": sell_base_30,
+            "takerBuyQuoteUsdt": buy_quote_30, "takerSellQuoteUsdt": sell_quote_30,
+            "netBuyBase": net_base, "netBuyUsdt": net_quote, "netBuyRatio": nbf,
+            "swvPct": swv, "netPressureSupplyPct": supply_net_pressure,
+            "supplyAdjustedNetPressurePct": sanp
+        },
+        "derivatives": {
+            "oiValueFirstUsdt": oi_first or None, "oiValueLastUsdt": oi_last or None,
+            "oiChange": oi_growth, "oiSamples": len(oi_rows),
+            "fundingLatest": funding_last, "fundingMean": funding_avg,
+            "fundingSamples": len(funding_rows)
+        },
+        "liquidity": {
+            "depth": depth_stats,
+            "bestBid": _safe_float(bids[0][0]) if bids else None,
+            "bestAsk": _safe_float(asks[0][0]) if asks else None,
+            "warning": "Snapshot order book dapat berubah cepat; kedalaman hanya sampai rentang yang tersedia."
+        },
+        "scenarios": target_rows,
+        "warnings": warnings,
+        "model": {
+            "status": "RESEARCH_ONLY",
+            "upsideProbability": None,
+            "sustainabilityProbability": None,
+            "reason": "Belum ada dataset hasil historis berlabel untuk kalibrasi probabilitas. Model tidak mengarang persentase peluang.",
+            "interpretation": "Net taker flow, suplai, OI, funding, dan kedalaman ditampilkan sebagai bukti terpisah. Market-cap increase bukan kebutuhan dana aktual.",
+            "scanner": "TIDAK ADA — SWMP adalah analisis manual satu koin. Gunakan /api/cyt/ui untuk scanner otomatis."
+        }
+    }
+
+
+@swmp_bp.get("/swmp")
+def swmp_page():
+    ui = Path(__file__).resolve().parent / "swmp_ui"
+    return send_from_directory(ui, "index.html")
+
+
+@swmp_bp.get("/api/swmp/analyze")
+def swmp_analyze():
+    symbol = (request.args.get("symbol") or "").strip().upper()
+    if not SYMBOL_RE.fullmatch(symbol):
+        return jsonify({"ok": False, "error": "Masukkan simbol futures, contoh GUSDT."}), 400
+    def _positive_arg(name: str) -> float | None:
+        value = _safe_float(request.args.get(name), 0.0)
+        return value if value > 0 else None
+
+    supply_now = _positive_arg("supply_now")
+    supply_90d = _positive_arg("supply_90d")
+    total_supply = _positive_arg("total_supply")
+    if supply_now is not None and supply_90d is not None:
+        supply_meta: dict[str, Any] = {
+            "source": "User input", "status": "AVAILABLE",
+            "warning": None, "totalSupply": total_supply,
+        }
+    else:
+        # Auto-fill opsional dari CoinGlass bila COINGLASS_API_KEY tersedia.
+        cg = coinglass.resolve_supply(symbol)
+        supply_now = supply_now or cg.get("circulatingNow")
+        supply_90d = supply_90d or cg.get("circulating90dAgo")
+        total_supply = total_supply or cg.get("totalSupply")
+        source = "User input + CoinGlass" if (supply_now or supply_90d) and (
+            request.args.get("supply_now") or request.args.get("supply_90d")
+        ) else "CoinGlass"
+        if not supply_now and not supply_90d:
+            source = "User input"
+        supply_meta = {
+            "source": source,
+            "status": cg.get("status", "INSUFFICIENT"),
+            "warning": cg.get("warning"),
+            "totalSupply": total_supply,
+        }
+    try:
+        result = analyze(symbol, supply_now, supply_90d, supply_meta=supply_meta)
+        return jsonify(result)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except SWMPUpstreamError as exc:
+        status = 429 if "rate limit" in exc.message.lower() else 502
+        return jsonify({
+            "ok": False,
+            "error": f"SWMP gagal mengambil data ({exc.endpoint}): {exc.message}",
+            "endpoint": exc.endpoint,
+        }), status
+    except httpx.HTTPStatusError as exc:
+        return jsonify({"ok": False, "error": f"Binance API {exc.response.status_code}: data tidak tersedia atau rate limit."}), 502
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"SWMP data unavailable: {exc}"}), 502
