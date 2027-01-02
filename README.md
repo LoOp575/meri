@@ -15,12 +15,21 @@ Meridian CYT Review & Research backend.
 
 Semua harga/volume berasal dari endpoint publik Binance — **tanpa kunci API, tanpa order/trading, tanpa data demo**.
 
-### Suplai untuk SWMP (opsional: CoinGlass)
-SWMP memakai **circulating supply** (bukan total supply) untuk market cap & turnover. Bila kolom suplai dikosongkan, aplikasi akan mengambil otomatis dari CoinGlass v4 jika environment variable `COINGLASS_API_KEY` diset (header `CG-API-KEY`, plan **Startup+**):
-- `/api/coin/market-data-history?symbol=<BASE>` → circulating supply sekarang & 90 hari lalu
-- `/api/coin/unlock-list` → `total_supply` sebagai informasi tambahan
+### Binance API untuk SWMP
 
-Tanpa key / plan tidak mengizinkan / simbol tidak ada, SWMP **tidak menebak angka** dan menandai status `INSUFFICIENT`/`UNAVAILABLE` serta pesan jujur; input manual tetap tersedia.
+SWMP mengambil data pasar dari Binance Spot dan USD-M Futures. Konfigurasikan environment variables berikut di Vercel:
+
+- `BINANCE_API_KEY`: API Key Binance.
+- `BINANCE_API_SECRET`: API Secret Binance (disimpan untuk kebutuhan signature endpoint privat di masa depan).
+
+Untuk endpoint market-data yang dipakai saat ini, Binance mengizinkan akses publik. SWMP tetap mengirim `X-MBX-APIKEY` jika key tersedia. Secret tidak pernah dikirim ke Binance; fungsi HMAC-SHA256 tersedia untuk endpoint signed jika kelak diperlukan. Beri API key izin **Read Only** saja. Jangan aktifkan Spot Trading atau Futures Trading.
+
+Sumber data SWMP:
+- **Spot:** exchangeInfo, hourly klines, 24h ticker, taker buy/sell, order book depth.
+- **USD-M Futures:** exchangeInfo, 1D historical klines, 1H flow klines, 24h ticker, taker buy/sell, open interest history, funding rate, order book depth.
+- **Circulating supply / total supply:** tidak disediakan oleh Binance market-data API. Nilainya ditandai `UNAVAILABLE`; SWMP tidak menghitung Maximum Pump tanpa circulating supply yang valid dan pasangan Spot aktif.
+
+Tidak ada API secret, API key, atau kredensial yang boleh ditulis ke source code atau commit repository.
 
 ## Rumus utama (CYT v1, `Backend/cyt_engine/screening.py`)
 
