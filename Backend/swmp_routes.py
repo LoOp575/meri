@@ -322,7 +322,7 @@ def analyze(
     supply_validation = "VALID" if supply_status == "AVAILABLE" else "INSUFFICIENT"
     if supply_now and total_supply and supply_now > total_supply:
         supply_validation = "INVALID_CIRCULATING_EXCEEDS_TOTAL"
-        supply_warning = "Circulating supply melebihi total supply; estimasi pump dinonaktifkan."
+        supply_warning = "Circulating supply tidak valid; supply weighting diabaikan, tetapi estimasi pump tetap dapat dihitung dari Spot flow, histori harga, dan ask liquidity."
     spot_ask_depth_5pct = spot_depth_stats.get("5pct", {}).get("askUsdt", 0.0)
     pump = calculate_maximum_pump(
         price=spot_mid if spot_mid > 0 else mid,
