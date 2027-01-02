@@ -13,7 +13,7 @@
 <div class="warning">Binance API Key dibaca dari environment BINANCE_API_KEY dan BINANCE_API_SECRET. Market data Spot dan USD-M Futures diambil dari Binance. Circulating supply menjadi bobot tambahan bila tersedia. Maximum Pump dikalibrasi per koin dari respons harga historis, tekanan beli Spot, dan ask-side liquidity.</div></section>
 <section id="results" class="hidden">
 <div class="grid" id="metrics"></div>
-<section class="panel" style="margin-top:14px"><h2 class="section-title">MAXIMUM PUMP ESTIMATE · HASIL UTAMA</h2><div id="scenarios"></div><div class="warning">Maximum Pump adalah estimasi kapasitas kenaikan yang didukung tekanan Spot, respons historis koin, dan hambatan ask liquidity. Supply hanya bobot tambahan jika tersedia. Futures ditampilkan terpisah, bukan akumulasi token Spot.</div></section>
+<section class="panel" style="margin-top:14px"><h2 class="section-title">MAXIMUM PUMP CAPACITY · HASIL UTAMA</h2><div id="scenarios"></div><div class="warning">Maximum Pump adalah estimasi kapasitas kenaikan yang didukung tekanan Spot, respons historis koin, dan hambatan ask liquidity. Supply hanya bobot tambahan jika tersedia. Futures ditampilkan terpisah, bukan akumulasi token Spot.</div></section>
 <div class="two">
 <section class="panel"><h2 class="section-title">SUPPLY & ORGANIC TURNOVER</h2><div id="supplyRows"></div></section>
 <section class="panel"><h2 class="section-title">ORDER FLOW & DERIVATIVES</h2><div id="flowRows"></div></section>
@@ -46,7 +46,7 @@ function render(d){
  $("results").classList.remove("hidden");
  $("metrics").innerHTML=[
  metric("LAST PRICE",num(d.price,8),d.symbol),
- metric("24H SPOT NET BUY",usd(p.spotNetBuyQuote),"Supply-weighted demand",p.spotNetBuyQuote>=0?"green":"red"),
+ metric("24H SPOT NET BUY",usd(p.spotNetBuyQuote),"Spot net taker flow",p.spotNetBuyQuote>=0?"green":"red"),
  metric("24H SPOT TURNOVER",num(p.spotTurnoverPctOfSupply,4)+"%","24H Spot volume / circulating supply"),
  metric("24H QUOTE VOLUME",usd(v.quote24hUsdt),"Latest closed 24H Spot candle"),
  metric("FUTURES NET BUY",usd(p.futuresNetBuyQuote),"Derivative pressure, separate",p.futuresNetBuyQuote>=0?"green":"red"),
