@@ -45,7 +45,9 @@ def build_live_pressure(
                 "volume": _number(row[5]), "quoteVolume": _number(row[7]),
                 "takerBuyBase": _number(row[9]),
                 "takerBuyQuote": _number(row[10]),
-                "isClosed": bool(row[11]) if len(row) > 11 else int(row[6]) < now,
+                # REST klines field 11 is trade count, not the WebSocket `x` flag.
+                # The REST closeTime is in the future while the candle is still forming.
+                "isClosed": int(row[6]) < now,
             })
         except (TypeError, ValueError, OverflowError):
             continue
