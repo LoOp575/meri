@@ -26,7 +26,10 @@ from typing import Any, Optional
 
 import httpx
 
-from backend.market_data import TTLCache, _fetch_json
+try:  # package import (Backend sebagai namespace package)
+    from .market_data import TTLCache, _fetch_json
+except ImportError:  # entrypoint top-level (Backend/ sebagai cwd, Vercel)
+    from market_data import TTLCache, _fetch_json
 
 CRYPTORANK_API_BASE = os.getenv("CRYPTORANK_API_BASE", "https://api.cryptorank.io/v2")
 
@@ -206,7 +209,8 @@ async def fetch_tokenomics_bundle(
     available=False + reason, sehingga UI bisa menampilkan status apa adanya.
     """
     sym = symbol.upper().strip()
-    cached = _bundle_cache.get(sym)
+    cache_key = f"{sym}:funding={1 if include_funding else 0}"
+    cached = _bundle_cache.get(cache_key)
     if cached is not None:
         return cached
 
@@ -270,7 +274,7 @@ async def fetch_tokenomics_bundle(
             )
 
     out["available"] = True
-    _bundle_cache.set(sym, out)
+    _bundle_cache.set(cache_key, out)
     return out
 
 

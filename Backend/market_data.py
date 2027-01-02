@@ -3,7 +3,7 @@ Meridian v2 — Market Data Access Layer (audited & improved).
 =============================================================
 Rantai fallback (audit verdict: DESAIN BAGUS, dipertahankan):
   Binance mirror -> Binance.US -> Binance spot -> MEXC -> futures
-  -> CoinGecko -> seed deterministik (selalu diberi label jujur).
+  -> CoinGecko -> kosong jujur (TIDAK pernah mengarang harga/data pasar).
 
 PENINGKATAN vs repo lama (hasil audit):
  1. FIX BUG: `import hashlib` — versi lama manggil hashlib.sha256() di
@@ -12,7 +12,10 @@ PENINGKATAN vs repo lama (hasil audit):
  2. Konstanta MEXC/FUTURES didefinisikan SEBELUM dipakai.
  3. TTLCache: thread-safe + stats() hit/miss untuk observability.
  4. fetch_klines: limit di-clamp [30, 1000] + ambang candle jadi konstanta.
- 5. Self-test bawaan: python3 backend/market_data.py -> SELF-TEST OK
+ 5. FIX BUG: koma hilang pada payload fallback fetch_universe (SyntaxError).
+ 6. FIX BUG: tidak lagi mengimpor `backend.sample_data` yang tidak ada;
+    semua kegagalan live dilaporkan jujur sebagai `live=False` + data kosong.
+ 7. Self-test bawaan: python3 backend/market_data.py -> SELF-TEST OK
 """
 
 from __future__ import annotations
@@ -212,17 +215,15 @@ async def fetch_universe(
     except Exception as exc:
         debug.append(f"coingecko: {exc}")
 
-    from backend import sample_data
-
-    rows = sample_data.seed_universe(limit)
+    # TIDAK ada data demo/fake: bila semua sumber live gagal, laporkan jujur.
     return {
         "source": "none",
         "live": False,
-        "data": []
+        "data": [],
         "universeTotal": 0,
         "minQuoteVolume": min_quote_volume,
         "debug": debug,
-        "warning": "Live market APIs unreachable — deterministic demo data.",
+        "warning": "Live market APIs unreachable — no fallback data.",
     }
 
 
@@ -270,14 +271,13 @@ async def fetch_klines(client: httpx.AsyncClient, symbol: str, limit: int = 120)
         except Exception as exc:
             debug.append(f"{source}: {exc}")
 
-    from backend import sample_data
-
+    # TIDAK ada data demo/fake: bila semua host live gagal, laporkan jujur.
     return {
         "source": "none",
         "live": False,
         "candles": [],
         "debug": debug,
-        "warning": "Live kline APIs unreachable — deterministic demo candles.",
+        "warning": "Live kline APIs unreachable — no fallback candles.",
     }
 
 
@@ -337,7 +337,9 @@ async def gather_klines(client: httpx.AsyncClient, symbols: list[str], limit: in
 
 
 def seed_label(source: str) -> str:
-    return "Live" if source != "seed-fallback" else "Demo seed"
+    if source == "none":
+        return "No data"
+    return "Demo seed" if source == "seed-fallback" else "Live"
 
 
 def deterministic_seed(text: str) -> int:

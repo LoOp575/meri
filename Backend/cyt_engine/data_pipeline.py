@@ -73,7 +73,9 @@ class CYTDataPipeline:
         self.batch_size = max(1, int(batch_size))
 
     async def _fetch_symbol(self, client: BinanceFuturesClient, symbol: str, now_ms: int) -> dict[str, Any]:
-        key = f"binance:futures:1d:{symbol}:{self.candle_limit}"
+        # Bucket harian UTC: cache tidak menyimpan kline lama melewati penutupan candle harian.
+        utc_day = now_ms // 86_400_000
+        key = f"binance:futures:1d:{symbol}:{self.candle_limit}:{utc_day}"
         cached = self.store.get(key)
         if cached is not None:
             return {"symbol": symbol, "ok": True, "cached": True, "candles": cached}

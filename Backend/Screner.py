@@ -138,7 +138,7 @@ def compute_features_v2(
     prior = candles[n - 3 * WINDOW: n - 2 * WINDOW] if has_prior else None
 
     # --- Model 1: demand quality ------------------------------------------
-    g_rev = closes[-1] / closes[n - WINDOW - 1] - 1.0
+    g_rev = _growth(closes[-1], closes[n - WINDOW - 1])
     g_qv = _growth(S(cur, "quoteVolume"), S(prev, "quoteVolume"))
     g_org = _growth(S(cur, "volume"), S(prev, "volume"))
     g_org_prev = _growth(S(prev, "volume"), S(prior, "volume")) if prior else None
@@ -225,10 +225,10 @@ def compute_features_v2(
         or abs(resid[i]) >= qv_thr
     ]
     n_events = len(event_days)
-    if n_events:
-        ev_mag = mean(abs(closes[i] / closes[i - 1] - 1.0)
-                      for i in event_days if closes[i - 1] > EPS)
-        q_corr = sat(safe_div(ev_mag, mean(abs(r) for r in rets) + EPS, 1.0))
+    ev_mags = [abs(closes[i] / closes[i - 1] - 1.0)
+               for i in event_days if closes[i - 1] > EPS]
+    if ev_mags:
+        q_corr = sat(safe_div(mean(ev_mags), mean(abs(r) for r in rets) + EPS, 1.0))
     else:
         q_corr = 0.0
     r_topic = (sum(1 for i in event_days

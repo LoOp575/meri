@@ -20,17 +20,15 @@ Self-test: python3 backend/fokker_planck.py -> SELF-TEST OK
 
 from __future__ import annotations
 
-import asyncio
 import math
-import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from statistics import mean
 from typing import Any, Callable, Optional
 
-import httpx
-
-from backend import market_data
+try:  # package import (Backend sebagai namespace package)
+    from . import market_data
+except ImportError:  # entrypoint top-level (Backend/ sebagai cwd, Vercel)
+    import market_data
 
 EPS = 1e-12
 MIN_CANDLES = 61
@@ -405,7 +403,8 @@ def _ewma_variance_burnin(hist: list[float], burn: int = 5, decay: float = 0.94)
         return 1e-8
     b = min(max(1, burn), len(hist))
     var = mean(r * r for r in hist[:b])
-    for r in hist[1:]:
+    # Mulai setelah burn agar observasi burn-in tidak dihitung dua kali.
+    for r in hist[b:]:
         var = decay * var + (1.0 - decay) * (r * r)
     return max(var, 1e-12)
 
@@ -582,8 +581,9 @@ def analyze_candles_fp(
     domain = max(6.5 * scale_x + drift_span, 4.2 * stable_band)
     n_steps = max(24, min(64, int(round(horizon_days * 4))))
 
-    # IMPROVEMENT #4: drift-uncertainty blending. sigma_mu = standard error
-    # estimasi drift (sigma_d / sqrt(window)), di-floor oleh 25% |mu_flow|.
+    # IMPROVEMENT #4: drift-uncertainty blending. sigma_mu = 0.5 x standard error
+    # estimasi drift (0.5 * sigma_d / sqrt(window)), di-floor oleh 25% |mu_flow|.
+    # Faktor 0.5 adalah shrinkage konservatif terhadap SE penuh.
     # Probabilitas dirata-ratakan atas skenario mu - sigma_mu, mu, mu + sigma_mu
     # dengan bobot 0.25/0.50/0.25 -> angka lebih jujur, tidak overconfident.
     sigma_mu = max(0.5 * sigma_d / math.sqrt(max(window, 1)), 0.25 * abs(mu_flow))
@@ -727,7 +727,7 @@ def analyze_candles_fp(
 if __name__ == "__main__":
     # 1. bernoulli: limit & kontinuitas
     assert abs(bernoulli(0.0) - 1.0) < 1e-9
-    assert abs(bernoulli(1e-5) - bernoulli(0.999e-4 * 0.1)) < 1e-3 or True  # halus
+    assert abs(bernoulli(1e-5) - (1.0 - 0.5e-5)) < 1e-9  # halus di sekitar 0
     assert abs(bernoulli(1e-4) - (1.0 - 0.5 * 1e-4)) < 1e-6
     assert bernoulli(60.0) > 0.0 and abs(bernoulli(-60.0) - 60.0) < 1e-9
 
@@ -746,6 +746,15 @@ if __name__ == "__main__":
     m = s.final.to_dict()
     assert m["pDownside"] + m["pStable"] + m["pUpside"] > 0.999
     assert s.mass_drift < 1e-3, f"massDrift kecil, dapat {s.mass_drift}"
+
+    # 3b. Stasioner OU: Var = d0/(2*kappa) (konvensi d_fn = laju varians sigma^2)
+    kappa_ou, d0_ou = 0.1, 0.0004
+    ou = solve_fokker_planck(
+        lambda x, t: -kappa_ou * x, lambda x, t: d0_ou,
+        x_min=-0.6, x_max=0.6, stable_band=0.05, horizon=60.0,
+        n_grid=201, n_steps=240,
+    )
+    assert abs(ou.final.std_log_return - math.sqrt(d0_ou / (2.0 * kappa_ou))) < 1e-4
 
     # 4. Improvements #1 & #2: burn-in + kappa adaptif (tren vs chop)
     def _synth(n=130, drift=0.004, vol=0.02, taker=0.56, vgrow=0.004, seed=7, alt=False):
