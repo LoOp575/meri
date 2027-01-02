@@ -1,83 +1,68 @@
-"""Supply-weighted SWMP 24-hour pressure snapshot; circulating supply is current-only."""
+"""SWMP Market Stress & Anomaly Detector reference mathematics.
+
+The live 100 ms stream runs in the browser. This module mirrors the core
+snapshot equations so they can be unit-tested independently of WebSockets.
+"""
 from __future__ import annotations
 
 import math
-from typing import Any, Sequence
+from typing import Iterable
 
-WINDOW_MS = 24 * 60 * 60 * 1000
+EPSILON = 1e-12
 
 
-def _f(value: Any) -> float:
+def _f(value: float) -> float:
     try:
-        out = float(value)
-        return out if math.isfinite(out) else 0.0
+        result = float(value)
+        return result if math.isfinite(result) else 0.0
     except (TypeError, ValueError):
         return 0.0
 
 
-def _parts(row: Sequence[Any] | None) -> dict[str, float]:
-    if row is None or len(row) < 11:
-        return {"volumeBase": 0.0, "volumeQuote": 0.0, "buyBase": 0.0,
-                "buyQuote": 0.0, "sellBase": 0.0, "sellQuote": 0.0,
-                "netBuyBase": 0.0, "netBuyQuote": 0.0}
-    base = max(0.0, _f(row[5]))
-    quote = max(0.0, _f(row[7]))
-    buy_base = min(base, max(0.0, _f(row[9])))
-    buy_quote = min(quote, max(0.0, _f(row[10])))
-    sell_base = max(0.0, base - buy_base)
-    sell_quote = max(0.0, quote - buy_quote)
-    return {"volumeBase": base, "volumeQuote": quote, "buyBase": buy_base,
-            "buyQuote": buy_quote, "sellBase": sell_base, "sellQuote": sell_quote,
-            "netBuyBase": buy_base - sell_base, "netBuyQuote": buy_quote - sell_quote}
+def rolling_zscore(current: float, history: Iterable[float], *, minimum: int = 300,
+                   epsilon: float = EPSILON) -> float | None:
+    """Z-score against prior samples only; None until the window is calibrated."""
+    values = [_f(v) for v in history]
+    if len(values) < minimum:
+        return None
+    mean = sum(values) / len(values)
+    variance = sum((v - mean) ** 2 for v in values) / len(values)
+    std = math.sqrt(variance)
+    if std <= epsilon:
+        return 0.0
+    return (_f(current) - mean) / (std + epsilon)
 
 
-def _window_parts(rows: Sequence[Sequence[Any]] | None, now_ms: int) -> dict[str, float]:
-    """Aggregate closed candles covering the most recent 24h (hourly data)."""
-    selected = []
-    for row in rows or []:
-        if len(row) < 11:
-            continue
-        close_time = int(_f(row[6]))
-        if now_ms - WINDOW_MS <= close_time < now_ms:
-            selected.append(row)
-    totals = _parts(None)
-    for row in selected:
-        part = _parts(row)
-        for key in totals:
-            totals[key] += part[key]
-    return totals
+def calculate_market_stress(*, previous_bid_volume: float, previous_ask_volume: float,
+    bid_volume: float, ask_volume: float, market_buy: float, market_sell: float,
+    previous_mid: float, mid: float, previous_imbalance: float | None = None,
+    previous_return: float | None = None, epsilon: float = EPSILON) -> dict[str, float]:
+    """Calculate 3-level stress tensor, estimated cancellations and commutator.
 
-
-def calculate_maximum_pump(*, price: float, circulating_now: float | None,
-    spot_klines: Sequence[Sequence[Any]] | None,
-    futures_klines: Sequence[Sequence[Any]] | None, now_ms: int) -> dict[str, Any]:
-    spot = _window_parts(spot_klines, now_ms)
-    futures = _window_parts(futures_klines, now_ms)
-    supply = _f(circulating_now)
-    result = {
-        "spot": spot, "futures": futures,
-        "futuresNetBuyQuote": futures["netBuyQuote"],
-        "futuresNetBuyBase": futures["netBuyBase"],
-        "futuresNetPressurePctOfSupply": futures["netBuyBase"] / supply * 100 if supply > 0 else None,
-        "spotNetBuyQuote": spot["netBuyQuote"],
-        "spotNetBuyBase": spot["netBuyBase"],
-        "spotTurnoverPctOfSupply": spot["volumeBase"] / supply * 100 if supply > 0 else None,
-        "spotDemandPctOfSupply": spot["netBuyBase"] / supply * 100 if supply > 0 else None,
-        "capApplied": False,
-        "futuresTreatment": "Separate derivative pressure; not counted as spot token accumulation.",
+    Volumes are base-asset quantities. Cancellation is an estimate because
+    aggregate depth deltas cannot perfectly distinguish cancels from executions
+    when price levels roll into/out of the top three.
+    """
+    pb, pa = max(0.0, _f(previous_bid_volume)), max(0.0, _f(previous_ask_volume))
+    b, a = max(0.0, _f(bid_volume)), max(0.0, _f(ask_volume))
+    buy, sell = max(0.0, _f(market_buy)), max(0.0, _f(market_sell))
+    cancel_bid = max(0.0, pb - b - sell)
+    cancel_ask = max(0.0, pa - a - buy)
+    sigma_xx = (buy + max(0.0, b - pb)) / (a + epsilon)
+    sigma_yy = (sell + max(0.0, a - pa)) / (b + epsilon)
+    tau_xy = (cancel_ask - cancel_bid) / (b + a + epsilon)
+    tau_max = math.sqrt(((sigma_xx - sigma_yy) / 2.0) ** 2 + tau_xy ** 2)
+    stress = (sigma_xx - sigma_yy) * (1.0 + abs(tau_max))
+    imbalance = (b - a) / (b + a + epsilon)
+    price_return = (mid - previous_mid) / previous_mid if previous_mid > 0 else 0.0
+    commutator = (
+        (_f(previous_imbalance) * price_return)
+        - (_f(previous_return) * imbalance)
+        if previous_imbalance is not None and previous_return is not None else 0.0
+    )
+    return {
+        "cancelBid": cancel_bid, "cancelAsk": cancel_ask,
+        "sigmaXX": sigma_xx, "sigmaYY": sigma_yy, "tauXY": tau_xy,
+        "tauMax": tau_max, "stress": stress, "imbalance": imbalance,
+        "priceReturn": price_return, "commutator": commutator,
     }
-    if spot["volumeBase"] <= 0:
-        return {**result, "status": "DATA_INSUFFICIENT",
-                "reason": "Pasangan Spot tidak tersedia atau data candle Spot 24 jam tidak ditemukan."}
-    if price <= 0 or supply <= 0:
-        return {**result, "status": "DATA_INSUFFICIENT",
-                "reason": "Harga atau circulating supply saat ini tidak tersedia/valid."}
-    demand = max(0.0, spot["netBuyBase"]) / supply
-    turnover = spot["volumeBase"] / supply
-    ratio = demand * (1.0 + turnover)
-    return {**result, "status": "CALCULATED", "estimatedPumpPct": ratio * 100,
-            "estimatedMaxPrice": price * (1.0 + ratio), "currentPrice": price,
-            "circulatingSupply": supply, "marketCap": price * supply,
-            "formula": "100 * max(spot_net_buy_base_24h / circulating_supply, 0) * (1 + spot_volume_base_24h / circulating_supply)",
-            "horizon": "Rolling 24H closed-candle flow pressure snapshot",
-            "warning": "Model tekanan permintaan berbobot supply, bukan jaminan harga. Dampak aktual juga bergantung pada likuiditas dan order book."}
