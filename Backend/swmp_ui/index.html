@@ -44,7 +44,7 @@ $("form").addEventListener("submit",async e=>{
  finally{$("run").disabled=false}
 });
 function render(d){
- const v=d.volume,s=d.supply,der=d.derivatives;
+ const v=d.volume,s=d.supply,der=d.derivatives,p=d.pumpEstimate||{};
  $("results").classList.remove("hidden");
  $("metrics").innerHTML=[
  metric("LAST PRICE",num(d.price,8),d.symbol),
@@ -57,7 +57,6 @@ function render(d){
  metric("30D SUPPLY TURNOVER",s.status==="AVAILABLE"?num(v.swvPct)+"%":"N/A","30D base volume / circulating supply"),
  metric("SUPPLY-ADJ NET PRESSURE",s.status==="AVAILABLE"?num(v.supplyAdjustedNetPressurePct)+"%":"N/A","30D net buy / circulating market cap")
  ].join("");
- const p=d.pumpEstimate||{};
  if(p.estimatedPumpPct!==undefined && p.estimatedPumpPct!==null){
   const tone=p.estimatedPumpPct>0?"green":p.estimatedPumpPct<0?"red":"yellow";
   $("scenarios").innerHTML='<article class="metric" style="min-height:150px"><div class="k">ESTIMATED MAXIMUM PUMP · NEXT 24H</div><div class="v '+tone+'" style="font-size:38px">'+(p.estimatedPumpPct>=0?"+":"")+num(p.estimatedPumpPct,2)+'%</div><div class="hint">Estimated price: '+num(p.estimatedMaxPrice,10)+' · Current: '+num(p.currentPrice,10)+'</div><div class="hint">Calibration samples: '+num(p.calibrationSamples,0)+' · Status: '+p.status+' · No fixed pump cap</div></article>';
