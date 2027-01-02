@@ -88,7 +88,9 @@ def test_swmp_analyze_reports_supply_unavailable_without_fabrication(monkeypatch
     assert body["supply"]["status"] == "UNAVAILABLE"
     assert body["supply"]["source"] == "UNAVAILABLE"
     assert body["supply"]["circulatingNow"] is None
-    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
+    assert body["pumpEstimate"]["status"] == "CALCULATED"
+    assert body["pumpEstimate"]["supplyWeightApplied"] is False
+    assert body["pumpEstimate"]["estimatedPumpPct"] >= 0
     assert body["volume"]["source"] == "Binance Spot"
     assert body["volume"]["spotCandles24h"] == 24
     assert body["derivatives"]["oiSamples"] == 30
