@@ -115,4 +115,16 @@ def build_live_pressure(
         "reversalState": "CONFIRMED_CANDLE_CLOSED" if current["isClosed"] else reversal_state,
         "interpretation": ("Candle sudah ditutup; nilai live dikunci sebagai confirmed." if current["isClosed"] else interpretation),
         "dataMode": "CONFIRMED" if current["isClosed"] else "LIVE_PREVIEW",
+        "currentCandle": {
+            "date": current["openTime"],
+            "open": current["open"],
+            "high": max(current["high"], current_price),
+            "low": min(current["low"], current_price),
+            "close": current_price,
+            "volume": current["volume"],
+            "quoteVolume": current["quoteVolume"],
+            "trades": current["trades"],
+            "takerBuyBase": current["takerBuyBase"],
+            "takerBuyQuote": current["takerBuyQuote"],
+        },
     }
