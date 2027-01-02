@@ -19,9 +19,9 @@ from flask import Blueprint, jsonify, request, send_from_directory
 
 try:  # package import
     from .swmp_model import calculate_maximum_pump
-    from . import coinglass
+    from . import binance_client
 except ImportError:  # top-level entrypoint (Backend/ sebagai cwd, Vercel)
-    import coinglass
+    import binance_client
     from swmp_model import calculate_maximum_pump
 
 swmp_bp = Blueprint("swmp", __name__)
@@ -165,7 +165,7 @@ def analyze(
     supply_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     warnings: list[str] = []
-    with httpx.Client(timeout=DEFAULT_TIMEOUT, headers={"accept": "application/json", "user-agent": "MERI-SWMP/1.0"}) as client:
+    with httpx.Client(timeout=DEFAULT_TIMEOUT, headers=binance_client.request_headers()) as client:
         _contract(client, symbol)
 
         # Endpoint independen diambil paralel agar tidak melewati batas waktu serverless.
@@ -187,7 +187,7 @@ def analyze(
                     warnings.append(f"SPOT_NOT_LISTED: {symbol} tidak tersedia sebagai pasangan Spot aktif Binance.")
                     return []
                 response = client.get("https://api.binance.com/api/v3/klines",
-                    params={"symbol": symbol, "interval": "1d", "limit": 2})
+                    params={"symbol": symbol, "interval": "1h", "limit": 25})
                 response.raise_for_status()
                 payload = response.json()
                 if not isinstance(payload, list):
@@ -203,19 +203,47 @@ def analyze(
                 warnings.append(f"Binance Spot data: {exc}")
                 return []
 
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             f_raw = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1d", "limit": 100})
+            f_futures_hourly = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1h", "limit": 25})
             f_spot = pool.submit(spot_klines)
+            f_spot_history = pool.submit(client.get, "https://api.binance.com/api/v3/klines", params={"symbol": symbol, "interval": "1d", "limit": 32})
             f_oi = pool.submit(optional, "/futures/data/openInterestHist", {"symbol": symbol, "period": "1d", "limit": 30})
             f_funding = pool.submit(optional, "/fapi/v1/fundingRate", {"symbol": symbol, "limit": 1000})
             f_ticker = pool.submit(_get, client, "/fapi/v1/ticker/24hr", {"symbol": symbol})
             f_depth = pool.submit(_get, client, "/fapi/v1/depth", {"symbol": symbol, "limit": 1000})
+            f_spot_depth = pool.submit(client.get, "https://api.binance.com/api/v3/depth", params={"symbol": symbol, "limit": 1000})
+            f_spot_ticker = pool.submit(client.get, "https://api.binance.com/api/v3/ticker/24hr", params={"symbol": symbol})
             raw = f_raw.result()
+            futures_hourly_raw = f_futures_hourly.result()
             spot_raw = f_spot.result()
+            try:
+                spot_history_response = f_spot_history.result()
+                spot_history_response.raise_for_status()
+                spot_history_raw = spot_history_response.json()
+                if not isinstance(spot_history_raw, list):
+                    spot_history_raw = []
+            except Exception as exc:
+                warnings.append(f"Binance Spot historical klines unavailable: {exc}")
+                spot_history_raw = []
             oi_rows = f_oi.result() or []
             funding_rows = f_funding.result() or []
             ticker = f_ticker.result()
             depth = f_depth.result()
+            try:
+                spot_depth_response = f_spot_depth.result()
+                spot_depth_response.raise_for_status()
+                spot_depth = spot_depth_response.json()
+            except Exception as exc:
+                warnings.append(f"Binance Spot depth unavailable: {exc}")
+                spot_depth = {"asks": [], "bids": []}
+            try:
+                spot_ticker_response = f_spot_ticker.result()
+                spot_ticker_response.raise_for_status()
+                spot_ticker = spot_ticker_response.json()
+            except Exception as exc:
+                warnings.append(f"Binance Spot ticker unavailable: {exc}")
+                spot_ticker = {}
 
         now_ms = int(time.time() * 1000)
         candles = [k for k in raw if int(k[6]) < now_ms]
@@ -238,7 +266,17 @@ def analyze(
         price_return_30 = close / _safe_float(candles[-31][4], close) - 1 if _safe_float(candles[-31][4]) > 0 else 0.0
 
         spot_closed = [k for k in spot_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
-        spot_30 = spot_closed[-1:]
+        spot_history_closed = [k for k in spot_history_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
+        spot_history_30d = spot_history_closed[-30:]
+        spot_price_return_30d = (
+            _safe_float(spot_history_30d[-1][4]) / _safe_float(spot_history_30d[0][4]) - 1
+            if len(spot_history_30d) >= 30 and _safe_float(spot_history_30d[0][4]) > 0 else None
+        )
+        spot_quote_volume_30d = sum(_safe_float(k[7]) for k in spot_history_30d)
+        spot_net_buy_base_30d = sum(2 * _safe_float(k[9]) - _safe_float(k[5]) for k in spot_history_30d)
+        spot_30 = spot_closed[-24:]
+        futures_hourly_closed = [k for k in futures_hourly_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
+        futures_24h = futures_hourly_closed[-24:]
         spot_quote_30 = sum(_safe_float(k[7]) for k in spot_30)
         spot_base_30 = sum(_safe_float(k[5]) for k in spot_30)
         spot_buy_quote_30 = sum(_safe_float(k[10]) for k in spot_30)
@@ -261,6 +299,14 @@ def analyze(
 
         mid = _safe_float(ticker.get("lastPrice"), close)
         asks, bids = depth.get("asks", []), depth.get("bids", [])
+        spot_asks, spot_bids = spot_depth.get("asks", []), spot_depth.get("bids", [])
+        spot_mid = _safe_float(spot_ticker.get("lastPrice"), mid if "mid" in locals() else close)
+        spot_depth_stats = {}
+        for band in (0.01, 0.02, 0.05):
+            spot_depth_stats[str(int(band * 100)) + "pct"] = {
+                "askUsdt": _depth_value(spot_asks, spot_mid, band, True),
+                "bidUsdt": _depth_value(spot_bids, spot_mid, band, False),
+            }
         depth_stats = {}
         for band in (0.01, 0.02, 0.05):
             depth_stats[str(int(band * 100)) + "pct"] = {
@@ -269,9 +315,9 @@ def analyze(
             }
 
     meta = supply_meta or {}
-    supply_source = meta.get("source") or "CoinGlass"
+    supply_source = meta.get("source") or "UNAVAILABLE"
     total_supply = meta.get("totalSupply")
-    supply_status = "AVAILABLE" if supply_now and supply_now > 0 else "INSUFFICIENT"
+    supply_status = "AVAILABLE" if supply_now and supply_now > 0 else (meta.get("status") or "INSUFFICIENT")
     supply_warning = meta.get("warning") if supply_status == "INSUFFICIENT" else None
     supply_validation = "VALID" if supply_status == "AVAILABLE" else "INSUFFICIENT"
     if supply_now and total_supply and supply_now > total_supply:
@@ -281,11 +327,11 @@ def analyze(
         price=mid,
         circulating_now=supply_now if supply_validation == "VALID" else None,
         spot_klines=spot_raw,
-        futures_klines=raw,
+        futures_klines=futures_24h,
         now_ms=now_ms,
     )
     if supply_validation != "VALID":
-        pump = {"status": "DATA_INSUFFICIENT", "reason": supply_warning}
+        pump = {**pump, "status": "DATA_INSUFFICIENT", "reason": supply_warning}
     market_cap = mid * supply_now if supply_now else None
     swv = base_30 / supply_now * 100 if supply_now else None
     supply_net_pressure = net_base / supply_now * 100 if supply_now else None
@@ -303,6 +349,7 @@ def analyze(
     return {
         "ok": True, "symbol": symbol, "source": "Binance Spot + USD-M Futures",
         "asOf": int(time.time() * 1000), "price": mid, "closedCandles": len(candles),
+        "binanceAuth": binance_client.credential_status(),
         "periodDays": 30, "supply": {
             "circulatingNow": supply_now,
             "totalSupply": total_supply,
@@ -323,7 +370,10 @@ def analyze(
             "netBuyBase": spot_net_base_30 if spot_30 else None,
             "netBuyUsdt": spot_net_quote_30 if spot_30 else None,
             "spotCandles24h": len(spot_30),
-            "priceReturn30d": price_return_30
+            "priceReturn30d": spot_price_return_30d,
+            "historySamples30d": len(spot_history_30d),
+            "quoteVolume30dUsdt": spot_quote_volume_30d if spot_history_30d else None,
+            "netBuyBase30d": spot_net_buy_base_30d if spot_history_30d else None
         },
         "derivatives": {
             "oiValueFirstUsdt": oi_first or None, "oiValueLastUsdt": oi_last or None,
@@ -335,10 +385,14 @@ def analyze(
             "futuresTakerBuyBase30d": buy_base_30,
             "futuresTakerSellBase30d": sell_base_30,
             "futuresNetBuyBase30d": net_base,
-            "futuresNetBuyQuote30dUsdt": net_quote
+            "futuresNetBuyQuote30dUsdt": net_quote,
+            "futuresPriceReturn30d": price_return_30
         },
         "liquidity": {
             "depth": depth_stats,
+            "spotDepth": spot_depth_stats,
+            "spotBestBid": _safe_float(spot_bids[0][0]) if spot_bids else None,
+            "spotBestAsk": _safe_float(spot_asks[0][0]) if spot_asks else None,
             "bestBid": _safe_float(bids[0][0]) if bids else None,
             "bestAsk": _safe_float(asks[0][0]) if asks else None,
             "warning": "Snapshot order book dapat berubah cepat; kedalaman hanya sampai rentang yang tersedia."
@@ -368,14 +422,13 @@ def swmp_analyze():
     symbol = (request.args.get("symbol") or "").strip().upper()
     if not SYMBOL_RE.fullmatch(symbol):
         return jsonify({"ok": False, "error": "Masukkan simbol futures, contoh GUSDT."}), 400
-    # Supply selalu diambil otomatis dari CoinGlass. Tidak menerima input manual.
-    cg = coinglass.resolve_supply(symbol)
-    supply_now = cg.get("circulatingNow")
+    # Binance tidak menyediakan circulating supply. Jangan substitusi dengan data futures.
+    supply_now = None
     supply_meta: dict[str, Any] = {
-        "source": "CoinGlass",
-        "status": cg.get("status", "INSUFFICIENT"),
-        "warning": cg.get("warning"),
-        "totalSupply": cg.get("totalSupply"),
+        "source": "UNAVAILABLE",
+        "status": "UNAVAILABLE",
+        "warning": "Binance market-data API tidak menyediakan circulating supply token.",
+        "totalSupply": None,
     }
     try:
         result = analyze(symbol, supply_now, supply_meta=supply_meta)
