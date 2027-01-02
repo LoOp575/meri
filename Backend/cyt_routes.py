@@ -14,12 +14,14 @@ try:  # package import in tests; top-level import when Backend/Server.py is entr
     from .cyt_engine.history_engine import build_history
     from .cyt_engine.binance_client import BinanceFuturesClient
     from .cyt_engine.scanner_engine import classify_analysis
+    from .cyt_engine.candle_intelligence import analyze_candles
 except ImportError:  # pragma: no cover - deployment entrypoint compatibility
     from cyt_engine.analysis_engine import analyze_symbol
     from cyt_engine.data_pipeline import CYTDataPipeline
     from cyt_engine.history_engine import build_history
     from cyt_engine.binance_client import BinanceFuturesClient
     from cyt_engine.scanner_engine import classify_analysis
+    from cyt_engine.candle_intelligence import analyze_candles
 
 cyt_bp = Blueprint("cyt_review", __name__, url_prefix="/api/cyt")
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
@@ -171,6 +173,7 @@ def cyt_review():
         candles = _load_closed_candles(symbol)
         analysis = analyze_symbol(symbol, candles[-90:])
         history = build_history(symbol, candles, points=90, window=90)
+        candle_intelligence = analyze_candles(candles)
         return jsonify({
             "ok": bool(analysis.get("ok") and history.get("ok")),
             "symbol": symbol,
@@ -179,6 +182,7 @@ def cyt_review():
             "closedCandles": len(candles),
             "analysis": analysis,
             "history": history,
+            "candleIntelligence": candle_intelligence,
         })
     except Exception as exc:
         return _error(f"CYT review gagal: {exc}", 502)
