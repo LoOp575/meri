@@ -32,5 +32,5 @@ def test_rolling_zscore_waits_for_full_window_and_handles_zero_variance():
 
 
 def test_rolling_zscore_uses_prior_window():
-    score = rolling_zscore(4, [1, 1, 1, 1], minimum=4)
-    assert score is not None and score > 1e10
+    score = rolling_zscore(5, [1, 2, 3, 4], minimum=4)
+    assert score is not None and score > 2
