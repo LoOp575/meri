@@ -1,84 +1,126 @@
-"""Tests for the supply-weighted SWMP pressure formula."""
+"""Tests for per-coin SWMP pump-capacity estimation."""
 from Backend.swmp_model import calculate_maximum_pump
 
 DAY = 86_400_000
+HOUR = 3_600_000
 
 
-def _row(ts, *, base=1000.0, buy=600.0, close=1.0):
+def _row(ts, *, interval=DAY, base=1000.0, buy=600.0, close=1.0):
+    quote = base * close
+    buy_quote = buy * close
     return [
         ts, str(close), str(close * 1.01), str(close * 0.99), str(close),
-        str(base), ts + DAY - 1, str(base * close), "100",
-        str(buy), str(buy * close),
+        str(base), ts + interval - 1, str(quote), "100",
+        str(buy), str(buy_quote),
     ]
 
 
-def test_spot_supply_pressure_has_no_fixed_pump_cap():
-    now = 20 * DAY + 1000
-    spot = [_row(i * DAY) for i in range(20)]
-    futures = [_row(i * DAY, base=5000, buy=4500) for i in range(20)]
-    spot.append(_row(20 * DAY, base=1000, buy=900))
-    futures.append(_row(20 * DAY, base=10000, buy=10000))
+def _history(count=31):
+    return [
+        _row(i * DAY, close=100.0 * (1.003 ** i), base=1000, buy=600)
+        for i in range(count)
+    ]
 
+
+def _current_24h(now, *, buy=900.0):
+    start = now - 24 * HOUR - 1
+    return [
+        _row(start + i * HOUR, interval=HOUR, base=1000, buy=buy, close=100.0)
+        for i in range(24)
+    ]
+
+
+def test_pump_capacity_calculates_without_circulating_supply():
+    now = 40 * DAY
+    spot = _current_24h(now)
+    futures = _current_24h(now, buy=990.0)
     result = calculate_maximum_pump(
-        price=1.0,
-        circulating_now=1000,
-        spot_klines=spot,
-        futures_klines=futures,
-        now_ms=now,
-    )
-
-    # Spot net buy = 800 units; demand = 80%; turnover = 100%;
-    # SWMP = 80% * (1 + 100%) = 160%.
-    assert result["status"] == "CALCULATED"
-    assert result["estimatedPumpPct"] == 160.0
-    assert result["estimatedMaxPrice"] == 2.6
-    assert result["capApplied"] is False
-    # Futures are displayed independently, not blended into spot demand.
-    assert result["futuresNetBuyBase"] == 8000.0
-    assert result["spotNetBuyBase"] == 800.0
-
-
-def test_missing_supply_returns_insufficient():
-    now = 20 * DAY + 1000
-    rows = [_row(i * DAY) for i in range(20)]
-    rows.append(_row(20 * DAY))
-    result = calculate_maximum_pump(
-        price=1.0,
+        price=100.0,
         circulating_now=None,
-        spot_klines=rows,
-        futures_klines=rows,
-        now_ms=now,
-    )
-    assert result["status"] == "DATA_INSUFFICIENT"
-    assert "circulating supply" in result["reason"].lower()
-
-
-def test_futures_only_does_not_claim_spot_accumulation():
-    now = 20 * DAY + 1000
-    futures = [_row(i * DAY) for i in range(20)]
-    futures.append(_row(20 * DAY, base=10000, buy=9000))
-    result = calculate_maximum_pump(
-        price=1.0,
-        circulating_now=1000,
-        spot_klines=[],
+        spot_klines=spot,
         futures_klines=futures,
         now_ms=now,
+        spot_history_klines=_history(),
+        spot_ask_depth_5pct=250_000.0,
     )
-    assert result["status"] == "DATA_INSUFFICIENT"
-    assert "spot" in result["reason"].lower()
+
+    assert result["status"] == "CALCULATED"
+    assert result["estimatedPumpPct"] > 0
+    assert result["estimatedMaxPrice"] > 100.0
+    assert result["supplyWeightApplied"] is False
+    assert result["circulatingSupplyUsed"] is None
+    assert result["capApplied"] is False
+    assert result["calibrationSamples"] >= 8
+    assert result["derivativesMultiplier"] > 1.0
+    assert result["supplyMultiplier"] == 1.0
+    # Futures affect the pressure multiplier, but remain a separate derivatives series.
+    assert result["futuresNetBuyBase"] > result["spotNetBuyBase"]
 
 
-
-def test_latest_closed_daily_candle_is_not_rejected_after_36_hours():
-    now = 25 * DAY
-    # Previous UTC daily candle opened 40 hours ago but closed before now.
-    spot = [_row(now - 40 * 60 * 60 * 1000, base=1000, buy=900)]
-    result = calculate_maximum_pump(
-        price=1.0,
-        circulating_now=1000,
-        spot_klines=spot,
+def test_supply_is_optional_weight_not_a_hard_gate():
+    now = 40 * DAY
+    args = dict(
+        price=10.0,
+        spot_klines=_current_24h(now),
         futures_klines=[],
         now_ms=now,
+        spot_history_klines=_history(),
+        spot_ask_depth_5pct=100_000.0,
+    )
+    without_supply = calculate_maximum_pump(circulating_now=None, **args)
+    with_supply = calculate_maximum_pump(circulating_now=1_000_000, **args)
+
+    assert without_supply["status"] == "CALCULATED"
+    assert with_supply["status"] == "CALCULATED"
+    assert with_supply["supplyWeightApplied"] is True
+    assert with_supply["spotDemandPctOfSupply"] is not None
+    assert with_supply["supplyMultiplier"] > 1.0
+    assert with_supply["estimatedPumpPct"] > without_supply["estimatedPumpPct"]
+    assert without_supply["derivativesMultiplier"] == 1.0
+
+
+def test_negative_spot_net_buy_does_not_create_positive_pump_pressure():
+    now = 40 * DAY
+    result = calculate_maximum_pump(
+        price=100.0,
+        circulating_now=None,
+        spot_klines=_current_24h(now, buy=400.0),
+        futures_klines=_current_24h(now, buy=990.0),
+        now_ms=now,
+        spot_history_klines=_history(),
+        spot_ask_depth_5pct=250_000.0,
     )
     assert result["status"] == "CALCULATED"
-    assert result["spotNetBuyBase"] == 800.0
+    assert result["spotNetBuyQuote"] < 0
+    assert result["estimatedPumpPct"] == 0.0
+    assert result["estimatedMaxPrice"] == 100.0
+
+
+def test_insufficient_coin_history_does_not_invent_pump_estimate():
+    now = 40 * DAY
+    result = calculate_maximum_pump(
+        price=100.0,
+        circulating_now=None,
+        spot_klines=_current_24h(now),
+        futures_klines=[],
+        now_ms=now,
+        spot_history_klines=_history(7),
+        spot_ask_depth_5pct=250_000.0,
+    )
+    assert result["status"] == "CALIBRATION_INSUFFICIENT"
+    assert result.get("estimatedPumpPct") is None
+
+
+def test_missing_spot_or_depth_is_not_replaced_by_futures():
+    now = 40 * DAY
+    result = calculate_maximum_pump(
+        price=100.0,
+        circulating_now=None,
+        spot_klines=[],
+        futures_klines=_current_24h(now, buy=990.0),
+        now_ms=now,
+        spot_history_klines=_history(),
+        spot_ask_depth_5pct=250_000.0,
+    )
+    assert result["status"] == "DATA_INSUFFICIENT"
+    assert "Spot" in result["reason"]
