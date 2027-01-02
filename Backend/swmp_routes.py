@@ -162,7 +162,6 @@ def _contract(client: httpx.Client, symbol: str) -> dict[str, Any]:
 def analyze(
     symbol: str,
     supply_now: float | None,
-    supply_90d: float | None,
     supply_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     warnings: list[str] = []
@@ -179,17 +178,23 @@ def analyze(
 
         def spot_klines() -> list:
             try:
-                response = client.get(
-                    "https://api.binance.com/api/v3/klines",
-                    params={"symbol": symbol, "interval": "1d", "limit": 100},
-                )
+                info_response = client.get("https://api.binance.com/api/v3/exchangeInfo", params={"symbol": symbol})
+                info_response.raise_for_status()
+                info = info_response.json()
+                spot_symbols = info.get("symbols", []) if isinstance(info, dict) else []
+                listed = any(x.get("symbol") == symbol and x.get("status") == "TRADING" and x.get("isSpotTradingAllowed", True) for x in spot_symbols)
+                if not listed:
+                    warnings.append(f"SPOT_NOT_LISTED: {symbol} tidak tersedia sebagai pasangan Spot aktif Binance.")
+                    return []
+                response = client.get("https://api.binance.com/api/v3/klines",
+                    params={"symbol": symbol, "interval": "1d", "limit": 2})
                 response.raise_for_status()
                 payload = response.json()
                 if not isinstance(payload, list):
                     raise ValueError("Respons Binance Spot klines bukan array.")
                 return payload
             except Exception as exc:
-                warnings.append(f"Binance Spot klines: {exc}")
+                warnings.append(f"Binance Spot data: {exc}")
                 return []
 
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -227,7 +232,7 @@ def analyze(
         price_return_30 = close / _safe_float(candles[-31][4], close) - 1 if _safe_float(candles[-31][4]) > 0 else 0.0
 
         spot_closed = [k for k in spot_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
-        spot_30 = spot_closed[-30:]
+        spot_30 = spot_closed[-1:]
         spot_quote_30 = sum(_safe_float(k[7]) for k in spot_30)
         spot_base_30 = sum(_safe_float(k[5]) for k in spot_30)
         spot_buy_quote_30 = sum(_safe_float(k[10]) for k in spot_30)
@@ -259,24 +264,16 @@ def analyze(
 
     meta = supply_meta or {}
     supply_source = meta.get("source") or "CoinGlass"
-    supply_status = (
-        "AVAILABLE" if supply_now and supply_90d
-        else ("PARTIAL" if supply_now or supply_90d else "INSUFFICIENT")
-    )
-    supply_warning = meta.get("warning") or (
-        None if supply_now and supply_90d
-        else "CoinGlass tidak menyediakan circulating supply sekarang dan histori 90 hari. Pastikan API key dan akses paket tersedia."
-    )
     total_supply = meta.get("totalSupply")
-    supply_growth = _growth(supply_now, supply_90d) if supply_now and supply_90d else None
-    supply_validation = "VALID"
+    supply_status = "AVAILABLE" if supply_now and supply_now > 0 else "INSUFFICIENT"
+    supply_warning = meta.get("warning") if supply_status == "INSUFFICIENT" else None
+    supply_validation = "VALID" if supply_status == "AVAILABLE" else "INSUFFICIENT"
     if supply_now and total_supply and supply_now > total_supply:
         supply_validation = "INVALID_CIRCULATING_EXCEEDS_TOTAL"
         supply_warning = "Circulating supply melebihi total supply; estimasi pump dinonaktifkan."
     pump = calculate_maximum_pump(
         price=mid,
         circulating_now=supply_now if supply_validation == "VALID" else None,
-        circulating_90d_ago=supply_90d,
         spot_klines=spot_raw,
         futures_klines=raw,
         now_ms=now_ms,
@@ -301,9 +298,9 @@ def analyze(
         "ok": True, "symbol": symbol, "source": "Binance Spot + USD-M Futures",
         "asOf": int(time.time() * 1000), "price": mid, "closedCandles": len(candles),
         "periodDays": 30, "supply": {
-            "circulatingNow": supply_now, "circulating90dAgo": supply_90d,
+            "circulatingNow": supply_now,
             "totalSupply": total_supply,
-            "growth90d": supply_growth, "source": supply_source,
+            "source": supply_source,
             "status": supply_status,
             "validation": supply_validation,
             "warning": supply_warning,
@@ -319,7 +316,7 @@ def analyze(
             "takerSellQuoteUsdt": spot_sell_quote_30 if spot_30 else None,
             "netBuyBase": spot_net_base_30 if spot_30 else None,
             "netBuyUsdt": spot_net_quote_30 if spot_30 else None,
-            "spotCandles30d": len(spot_30),
+            "spotCandles24h": len(spot_30),
             "quoteGrowth": None, "priceReturn30d": price_return_30
         },
         "derivatives": {
@@ -368,7 +365,6 @@ def swmp_analyze():
     # Supply selalu diambil otomatis dari CoinGlass. Tidak menerima input manual.
     cg = coinglass.resolve_supply(symbol)
     supply_now = cg.get("circulatingNow")
-    supply_90d = cg.get("circulating90dAgo")
     supply_meta: dict[str, Any] = {
         "source": "CoinGlass",
         "status": cg.get("status", "INSUFFICIENT"),
@@ -376,7 +372,7 @@ def swmp_analyze():
         "totalSupply": cg.get("totalSupply"),
     }
     try:
-        result = analyze(symbol, supply_now, supply_90d, supply_meta=supply_meta)
+        result = analyze(symbol, supply_now, supply_meta=supply_meta)
         return jsonify(result)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
