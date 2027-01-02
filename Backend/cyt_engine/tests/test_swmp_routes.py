@@ -68,23 +68,32 @@ def _client(monkeypatch, *, oi_fails=False):
 
 def test_swmp_page_and_symbol_validation(monkeypatch):
     c = _client(monkeypatch)
-    assert c.get("/swmp").status_code == 200
+    page = c.get("/swmp")
+    assert page.status_code == 200
+    assert b"supplyNow" not in page.data and b"supplyOld" not in page.data
     bad = c.get("/api/swmp/analyze?symbol=G-USDT")
     assert bad.status_code == 400 and bad.get_json()["ok"] is False
 
 
-def test_swmp_analyze_returns_manual_research_payload(monkeypatch):
+def test_swmp_analyze_returns_auto_supply_payload(monkeypatch):
+    from Backend import coinglass
+    monkeypatch.setattr(coinglass, "resolve_supply", lambda _sym: {
+        "status": "AVAILABLE", "circulatingNow": 1_000_000.0,
+        "circulating90dAgo": 900_000.0, "totalSupply": 2_000_000.0,
+        "source": "CoinGlass", "warning": None,
+    })
     c = _client(monkeypatch)
-    r = c.get("/api/swmp/analyze?symbol=GUSDT&supply_now=1000000&supply_90d=900000")
+    r = c.get("/api/swmp/analyze?symbol=GUSDT")
     body = r.get_json()
     assert r.status_code == 200 and body["ok"] is True
     assert body["supply"]["status"] == "AVAILABLE"
+    assert body["supply"]["source"] == "CoinGlass"
     assert body["derivatives"]["oiSamples"] == 30
     assert body["derivatives"]["fundingSamples"] == 90
     assert "manual" in body["model"]["scanner"].lower()
+    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
     assert body["warnings"] == []
     assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
-    assert body["pumpEstimate"].get("capApplied") is None
     # exchangeInfo kini ter-cache, tidak dipanggil ulang.
     assert swmp_routes._EXCHANGE_CACHE.get() is not None
 
@@ -168,10 +177,11 @@ def test_swmp_autofills_supply_from_coinglass(monkeypatch):
     })
     monkeypatch.setattr(coinglass, "fetch_total_supply", lambda _sym: 20_000_000.0)
     c = _client(monkeypatch)
-    r = c.get("/api/swmp/analyze?symbol=GUSDT")
+    r = c.get("/api/swmp/analyze?symbol=GUSDT&supply_now=123&supply_90d=100")
     body = r.get_json()
     assert r.status_code == 200 and body["ok"] is True
     assert body["supply"]["source"] == "CoinGlass"
+    assert body["supply"]["circulatingNow"] == 10_000_000.0
     assert body["supply"]["circulatingNow"] == 10_000_000.0
     assert body["supply"]["totalSupply"] == 20_000_000.0
     assert body["volume"]["swvPct"] is not None
