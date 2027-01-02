@@ -1,6 +1,7 @@
 """Single-symbol CYT analysis adapter around the untouched original formula."""
 from __future__ import annotations
 
+import math
 from typing import Any, Iterable
 
 from .analysis_schema import analysis_payload
@@ -13,7 +14,7 @@ REQUIRED_CANDLE_FIELDS = (
 
 
 def validate_candles(candles: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Validate and chronologically order normalized daily candle dictionaries."""
+    """Validate normalized daily candle dictionaries and require ascending dates."""
     rows = list(candles)
     cleaned = []
     previous_date = None
@@ -24,7 +25,19 @@ def validate_candles(candles: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         try:
             for key in REQUIRED_CANDLE_FIELDS:
                 item[key] = float(item[key])
-            if item["close"] <= 0 or item["high"] < item["low"] or item["volume"] < 0:
+            if not all(math.isfinite(item[key]) for key in REQUIRED_CANDLE_FIELDS):
+                raise ValueError("Non-finite candle values.")
+            if (
+                item["close"] <= 0
+                or item["high"] < item["low"]
+                or item["high"] < item["close"]
+                or item["low"] > item["close"]
+                or item["volume"] < 0
+                or item["quoteVolume"] < 0
+                or item["takerBuyBase"] < 0
+                or item["takerBuyQuote"] < 0
+                or item["takerBuyBase"] > item["volume"] * (1.0 + 1e-6)
+            ):
                 raise ValueError("Invalid OHLCV candle values.")
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"Invalid candle: {exc}") from exc

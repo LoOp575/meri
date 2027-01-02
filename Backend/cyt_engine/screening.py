@@ -47,9 +47,12 @@ WATCH_SDR = 38.0         # minimum signal score for WATCH
 WATCH_PACC = 0.50        # minimum probability for WATCH
 FILE_AVOID = 55.0        # instability score at/above which a name is excluded from longs
 PBAD_AVOID = 0.65        # adverse-event probability at/above which we flag avoid
+P_BAD_CENTRE = 52.0      # sigmoid centre for p_bad (S_FILE)
+P_BAD_SLOPE = 12.0       # sigmoid slope for p_bad (S_FILE)
 VWAP_WINDOW = 20         # daily VWAP window (typical-price weighted by volume)
 WINDOW = 30              # comparison window in days (cur vs prev vs prior)
 MIN_HISTORY = 61         # minimum daily candles the adapted model can score
+FULL_HISTORY = 3 * WINDOW  # 90 candles needed for acceleration context
 
 EPS = 1e-9
 
@@ -183,17 +186,20 @@ def compute_features(candles: list[dict[str, Any]]) -> dict[str, Any]:
 
     # Participation / engagement (trades) — churn-stability analog
     p_growth = _growth(cur["trades"], prev["trades"])
-    p_growth_prev = _growth(prev["trades"], prior["trades"]) if prior else 0.0
+    p_growth_prev = _growth(prev["trades"], prior["trades"]) if prior else None
     # Penalise only a *steepening* participation decline (each window worse than the
-    # last). Improving or stable engagement must not be punished.
-    s_flow = exp(-LAMBDA_FLOW * max(0.0, p_growth_prev - p_growth))    # S^churn analog
+    # last). Without a prior window there is no steepening to detect -> neutral 1.0.
+    s_flow = (
+        exp(-LAMBDA_FLOW * max(0.0, p_growth_prev - p_growth)) if prior else 1.0
+    )                                                                  # S^churn analog
     churn = max(0.0, -p_growth)                                        # participation exodus
 
     # Retention quality — NRR / GRR analogs
     nrr = clamp(1.0 + g_org, 0.0, 2.0)                                 # net demand retention >1 => expansion
+    # Zero-volume days get default 0.0 so they are NOT counted as buy-side dominant.
     grr_days = sum(
         1 for c in candles[-WINDOW:]
-        if safe_div(c["takerBuyBase"], c["volume"], 0.5) >= 0.5
+        if safe_div(c["takerBuyBase"], c["volume"], 0.0) >= 0.5
     )
     grr = grr_days / WINDOW                                            # share of buy-side dominant days
     q_ret = ALPHA_NRR * (nrr - 1.0) + BETA_GRR * grr - GAMMA_CHURN * churn
@@ -215,9 +221,19 @@ def compute_features(candles: list[dict[str, Any]]) -> dict[str, Any]:
     # factors are blended with a weighted geometric mean (0.4/0.2/0.2/0.2) so the
     # score stays on a usable scale across assets while still punishing any
     # missing factor (a zero factor zeroes the score).
-    a_pos, d_pos, gap_pos = pos_sat(a_dr), pos_sat(d_lead), max(0.0, gap_sat)
-    if g_pos > 0.0 and a_pos > 0.0 and d_pos > 0.0 and gap_pos > 0.0:
-        s_raw = g_pos**0.4 * a_pos**0.2 * d_pos**0.2 * gap_pos**0.2
+    d_pos, gap_pos = pos_sat(d_lead), max(0.0, gap_sat)
+    a_pos = pos_sat(a_dr) if prior else None
+    if g_pos > 0.0 and d_pos > 0.0 and gap_pos > 0.0:
+        if prior:
+            # Full 90-candle context: original weighted geometric mean.
+            s_raw = (
+                g_pos**0.4 * a_pos**0.2 * d_pos**0.2 * gap_pos**0.2
+                if a_pos > 0.0 else 0.0
+            )
+        else:
+            # 61-89 candles: acceleration unavailable -> renormalise exponents
+            # to 0.5/0.25/0.25 instead of forcing S_DR = 0 (dead-zone fix).
+            s_raw = g_pos**0.5 * d_pos**0.25 * gap_pos**0.25
     else:
         s_raw = 0.0
     s_dr_100 = score100(s_raw, SAT_K_SDR)
@@ -225,14 +241,15 @@ def compute_features(candles: list[dict[str, Any]]) -> dict[str, Any]:
     # Heuristic probability of demand acceleration p^acc (documented as uncalibrated)
     # Weights live in P_ACC_WEIGHTS (module level) so the Calibration Lab reads
     # the same numbers the production sigmoid uses.
+    # Without a prior window, acceleration/flow-slope contributions are neutral (0).
     z = (
         P_ACC_WEIGHTS["intercept"]
         + P_ACC_WEIGHTS["g_pos"] * g_pos
-        + P_ACC_WEIGHTS["a_pos"] * a_pos
+        + (P_ACC_WEIGHTS["a_pos"] * a_pos if prior else 0.0)
         + P_ACC_WEIGHTS["d_pos"] * d_pos
-        + P_ACC_WEIGHTS["gap_pos"] * max(0.0, gap_sat)
+        + P_ACC_WEIGHTS["gap_pos"] * gap_pos
         + P_ACC_WEIGHTS["c_cash"] * (c_cash - 0.5)
-        + P_ACC_WEIGHTS["s_flow"] * (s_flow - 0.7)
+        + (P_ACC_WEIGHTS["s_flow"] * (s_flow - 0.7) if prior else 0.0)
     )
     p_acc = sigmoid(z)
 
@@ -268,9 +285,9 @@ def compute_features(candles: list[dict[str, Any]]) -> dict[str, Any]:
 
     n_events = len(event_days)
     f_amend = n_events / WINDOW                                        # amendments-frequency analog
-    if n_events:
-        event_mag = mean(abs(closes[i] / closes[i - 1] - 1.0) for i in event_days if closes[i - 1] > EPS)
-        q_corr_raw = safe_div(event_mag, mean(abs(r) for r in rets) + EPS, 1.0)
+    event_mags = [abs(closes[i] / closes[i - 1] - 1.0) for i in event_days if closes[i - 1] > EPS]
+    if event_mags:
+        q_corr_raw = safe_div(mean(event_mags), mean(abs(r) for r in rets) + EPS, 1.0)
         q_corr = sat(q_corr_raw)                                       # normalized magnitude (0..1)
     else:
         q_corr = 0.0
@@ -285,14 +302,14 @@ def compute_features(candles: list[dict[str, Any]]) -> dict[str, Any]:
     else:
         r_topic = 0.0
 
-    i_ic = 0.0  # internal-control data: not publicly observable for crypto -> explicitly unscored
+    # internal-control data has no public crypto equivalent -> explicitly unscored.
 
     # Event frequency is normalised against ~10 abnormal days/month (an asset
     # with that many shocks is clearly unstable), matching the amendments-per-
     # period logic with a crypto-calibrated denominator.
-    s_file_raw = (n_events / 10.0) * (0.35 + 0.65 * q_corr) * (1.0 + 1.2 * r_topic) * (1.0 + 0.0 * i_ic)
+    s_file_raw = (n_events / 10.0) * (0.35 + 0.65 * q_corr) * (1.0 + 1.2 * r_topic)
     s_file_100 = score100(s_file_raw, SAT_K_FILE)
-    p_bad = sigmoid((s_file_100 - 52.0) / 12.0 + 0.5 * r_topic)
+    p_bad = sigmoid((s_file_100 - P_BAD_CENTRE) / P_BAD_SLOPE + 0.5 * r_topic)
 
     # --- Confirmation & context ---------------------------------------------
     vwap_20 = _vwap(candles, VWAP_WINDOW)
@@ -311,6 +328,10 @@ def compute_features(candles: list[dict[str, Any]]) -> dict[str, Any]:
             f"Reported USD volume grew {g_qv:+.1%} but unit (organic) volume is flat/negative "
             f"({g_org:+.1%}) — demand is price/mix, not organic adoption (billing-distortion filter)."
         )
+    if not prior:
+        reasons.append(
+            f"History < {FULL_HISTORY} candles: acceleration and flow-slope signals are neutral (approx)."
+        )
     if low_quality_growth:
         reasons.append(
             f"Price up {g_rev:+.1%} with participation down {p_growth:+.1%} and buy-side share {c_cash:.2f} — low-quality growth, reject."
@@ -320,21 +341,21 @@ def compute_features(candles: list[dict[str, Any]]) -> dict[str, Any]:
             f"{n_events} abnormal-move event(s) in 30d, instability score {s_file_100:.0f}/100 — excluded from the long universe (red-flag rule)."
         )
     if g_org > 0:
-        reasons.append(f"Organic demand growth {g_org:+.1%} (vs reported USD {g_qv:+.1%}, price {g_rev:+.1%}); {distortion:+.1%} of reported growth was price/mix.")
+        reasons.append(f"Organic demand growth {g_org:+.1%} (vs reported USD {g_qv:+.1%}, price {g_rev:+.1%}); growth-rate gap {distortion:+.1%} from price/mix.")
     else:
         reasons.append(f"Organic demand growth is negative ({g_org:+.1%}).")
     if g_org_prev is not None:
         direction = "accelerating" if a_dr > 0 else "decelerating"
         reasons.append(f"Demand is {direction}: {g_org_prev:+.1%} prior window → {g_org:+.1%} this window (A={a_dr:+.1%}).")
 
-    # Override order: low-quality growth is an active negative signal (reject);
-    # distortion is absence of organic demand; red-flag is a hard exclusion.
-    if low_quality_growth:
+    # Override order: red-flag is a hard exclusion; low-quality growth is an
+    # active negative signal (reject); distortion is absence of organic demand.
+    if red_flag_exclude:
+        verdict = "AVOID"
+    elif low_quality_growth:
         verdict = "AVOID"
     elif billing_distortion:
         verdict = "NO_SIGNAL"
-    elif red_flag_exclude:
-        verdict = "AVOID"
     elif (
         s_dr_100 >= LONG_SDR
         and p_acc >= LONG_PACC

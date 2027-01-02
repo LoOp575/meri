@@ -68,7 +68,7 @@
 <section class="panel" id="livePressurePanel">
  <div class="panelhead"><div><h2>LIVE PRESSURE · REVERSAL MONITOR</h2><div class="sub">Last traded price + candle berjalan · preview sementara, bukan sinyal transaksi</div></div><span class="verdict WATCH" id="liveMode">CONNECTING</span></div>
  <div class="metrics" style="grid-template-columns:repeat(3,minmax(0,1fr));margin:0">
-  <article class="metric"><div class="k">HISTORICAL TREND</div><div class="v" id="liveTrend">--</div><div class="hint" id="liveTrendHint">7 closed daily candles</div></article>
+  <article class="metric"><div class="k">HISTORICAL TREND</div><div class="v" id="liveTrend">--</div><div class="hint" id="liveTrendHint">6-day return of last 7 closed candles</div></article>
   <article class="metric"><div class="k">LIVE PRESSURE</div><div class="v" id="livePressureValue">--</div><div class="hint">Bounded composite preview · 0–100</div></article>
   <article class="metric"><div class="k">REVERSAL STATE</div><div class="v" id="liveReversal">--</div><div class="hint" id="liveInterpretation">Menunggu data live</div></article>
  </div>
@@ -78,7 +78,7 @@
  </div>
  <div class="sub" id="liveUpdated" style="margin-top:10px">Live data belum diterima.</div>
 </section>
-\n<section class="panel"><div class="panelhead"><div><h2>PRICE STRUCTURE · DEMAND CLOUD</h2><div class="sub">Daily close against original CYT VWAP-20 · last 90 points</div></div><span class="sub" id="lastprice">--</span></div><div class="chartbox"><canvas id="priceChart"></canvas></div></section>
+<section class="panel"><div class="panelhead"><div><h2>PRICE STRUCTURE · DEMAND CLOUD</h2><div class="sub">Daily close against original CYT VWAP-20 · last 90 points</div></div><span class="sub" id="lastprice">--</span></div><div class="chartbox"><canvas id="priceChart"></canvas></div></section>
 <section class="grid2">
  <article class="panel"><div class="panelhead"><div><h2>DEMAND OSCILLATOR</h2><div class="sub">S_DR and P_acc scaled to 0–100</div></div></div><div class="chartbox small"><canvas id="oscChart"></canvas></div></article>
  <article class="panel"><div class="panelhead"><div><h2>VOLUME & BUY PRESSURE</h2><div class="sub">Daily quote volume · taker-buy base share</div></div></div><div class="chartbox small"><canvas id="volumeChart"></canvas></div></article>
@@ -149,28 +149,25 @@ function paint(data){
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
-let liveTimer=null, liveSmoothed=null, liveCandleKey=null;
+let liveTimer=null;
 function paintLive(raw){
- const key=String(raw.candleOpenTime||"");
- if(key!==liveCandleKey){liveCandleKey=key;liveSmoothed=null}
- const alpha=0.25;
- liveSmoothed=liveSmoothed===null?Number(raw.livePressure):(liveSmoothed*(1-alpha)+Number(raw.livePressure)*alpha);
+ const pressureValue=Number(raw.livePressure);
  const trend=$("liveTrend"), reversal=$("liveReversal"), pressure=$("livePressureValue");
  trend.textContent=raw.trendState;
  trend.className="v "+(raw.trendState==="BULLISH"?"tone-green":raw.trendState==="BEARISH"?"tone-red":"tone-yellow");
- pressure.textContent=fmt(liveSmoothed,1)+"/100";
- pressure.className="v "+(liveSmoothed>=60?"tone-green":liveSmoothed<=40?"tone-red":"tone-yellow");
+ pressure.textContent=fmt(pressureValue,1)+"/100";
+ pressure.className="v "+(pressureValue>=60?"tone-green":pressureValue<=40?"tone-red":"tone-yellow");
  reversal.textContent=raw.reversalState.replaceAll("_"," ");
  reversal.className="v "+(raw.reversalState.includes("BULLISH")||raw.reversalState.includes("DEVELOPING")?"tone-green":raw.reversalState.includes("BEARISH")?"tone-red":"tone-yellow");
  $("liveMode").textContent=raw.dataMode==="CONFIRMED"?"CONFIRMED":"LIVE PREVIEW";
  $("liveMode").className="verdict "+(raw.dataMode==="CONFIRMED"?"LONG":"WATCH");
- $("liveTrendHint").textContent="7D close return: "+pct(raw.trendReturn7d);
+ $("liveTrendHint").textContent="6D close return: "+pct(raw.trendReturn7d);
  $("liveInterpretation").textContent=raw.interpretation;
  $("livePrice").textContent=Number(raw.lastPrice).toLocaleString("en-US",{maximumFractionDigits:8});
  $("liveChange").textContent=pct(raw.priceChangeFromOpen);
  $("liveBuyShare").textContent=pct(raw.buyPressureRatio);
  $("liveVolumePace").textContent=fmt(raw.volumePace,2)+"×";
- $("liveUpdated").textContent="Update "+new Date(raw.asOf).toLocaleTimeString("id-ID")+" · smoothing tampilan α=0.25 · raw pressure "+fmt(raw.livePressure,1)+"/100";
+ $("liveUpdated").textContent="Update "+new Date(raw.asOf).toLocaleTimeString("id-ID")+" · tekanan mentah (tanpa smoothing) "+fmt(raw.livePressure,1)+"/100";
 }
 async function refreshLive(symbol){
  try{
@@ -186,11 +183,10 @@ async function refreshLive(symbol){
 }
 function startLive(symbol){
  if(liveTimer)clearInterval(liveTimer);
- liveSmoothed=null;liveCandleKey=null;
  refreshLive(symbol);
  liveTimer=setInterval(()=>refreshLive(symbol),15000);
 }
-\nasync function load(){
+async function load(){
  const pathMatch=location.pathname.match(/^\/review\/([A-Z0-9]{3,30})\/?$/i);
  const symbol=(pathMatch?decodeURIComponent(pathMatch[1]):$("symbol").value).trim().toUpperCase();if(!/^[A-Z0-9]{3,30}$/.test(symbol)){$("status").textContent="Invalid symbol";return}
  $("symbol").value=symbol;$("load").disabled=true;$("load").textContent="Analyzing…";$("status").textContent="Fetching closed futures candles…";$("app").classList.add("loading");
@@ -229,7 +225,7 @@ load();
    rejected=Number(saved.rejected)||0;failed=Number(saved.failed)||0;
    snapshotUpdatedAt=Number(saved.updatedAt)||Number(saved.savedAt)||0;
    restoredScrollY=Number(saved.scrollY)||0;
-   render();
+   render(false);
    const age=Date.now()-snapshotUpdatedAt;
    const stamp=snapshotUpdatedAt?new Date(snapshotUpdatedAt).toLocaleString("id-ID"):"waktu tidak diketahui";
    const base=saved.status||("Hasil scan dipulihkan: "+processed+" koin.");
@@ -243,7 +239,7 @@ load();
  const fmtNum=(v,d=1)=>Number.isFinite(Number(v))?Number(v).toFixed(d):"--";
  const pctNum=v=>Number.isFinite(Number(v))?(Number(v)*100).toFixed(1)+"%":"--";
  const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
- function render(){
+ function render(save=true){
    document.getElementById("scanUniverse").textContent=universe||"--";
    document.getElementById("scanProcessed").textContent=processed;
    document.getElementById("scanQualified").textContent=qualified.length;
@@ -256,8 +252,11 @@ load();
    }).join(""):'<tr><td colspan="8" class="sub" style="padding:14px">'+emptyText+'</td></tr>';
    document.getElementById("qualifiedRows").innerHTML=rowHtml(qualified,"LONG","Belum ada koin QUALIFIED pada hasil pemindaian ini.");
    document.getElementById("watchRows").innerHTML=rowHtml(watchlist,"WATCH","Belum ada koin WATCH pada hasil pemindaian ini.");
-   saveSnapshot();
+   if(save)saveSnapshot();
  }
+ const sortRows=list=>list.sort((a,b)=>(
+   (Number(b.scores?.S_DR)||0)-(Number(a.scores?.S_DR)||0)
+   ||(Number(b.scores?.Q_DR)||0)-(Number(a.scores?.Q_DR)||0)));
  restoreSnapshot();
  document.addEventListener("click",event=>{
   if(event.target.closest("a.review-link"))saveSnapshot(window.scrollY);
@@ -288,6 +287,7 @@ load();
     else offset=body.nextOffset;
     status.textContent="Progress: "+processed+" / "+universe+" · Qualified: "+qualified.length+" · Watchlist: "+watchlist.length+" · Data errors: "+failed;
    }
+   sortRows(qualified);sortRows(watchlist);render();
    status.textContent="Selesai. "+processed+" koin dipindai, "+qualified.length+" lolos CYT LONG, "+watchlist.length+" masuk WATCH, "+rejected+" tidak lolos, "+failed+" gagal data.";
   }catch(error){status.textContent="Scanner berhenti: "+error.message+" · Hasil batch yang sudah selesai tetap ditampilkan."}
   finally{running=false;btn.disabled=false;btn.textContent="Scan all futures ↗"}

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import random
-import time
 from typing import Any
 
 import httpx
@@ -59,11 +58,7 @@ class BinanceFuturesClient:
                 async with self._semaphore:
                     response = await self._client.get(url, params=params)
                 if response.status_code in (418, 429):
-                    retry_after = float(response.headers.get("Retry-After", "1"))
-                    if attempt >= self.retries:
-                        raise BinanceAPIError(f"Binance rate limited request ({response.status_code}).")
-                    await asyncio.sleep(min(max(retry_after, 1.0), 15.0))
-                    continue
+                    raise BinanceAPIError(f"Binance rate limited request ({response.status_code}).")
                 if response.status_code >= 500:
                     raise BinanceAPIError(f"Binance server error: HTTP {response.status_code}.")
                 response.raise_for_status()
@@ -72,7 +67,14 @@ class BinanceFuturesClient:
                 last_error = exc
                 if attempt >= self.retries:
                     break
-                await asyncio.sleep(min(0.5 * (2 ** attempt) + random.random() * 0.2, 4.0))
+                if isinstance(exc, BinanceAPIError) and "rate limited" in str(exc):
+                    try:
+                        retry_after = float(response.headers.get("Retry-After", "1"))
+                    except (ValueError, TypeError, UnboundLocalError):
+                        retry_after = 1.0
+                    await asyncio.sleep(min(max(retry_after, 1.0), 15.0))
+                else:
+                    await asyncio.sleep(min(0.5 * (2 ** attempt) + random.random() * 0.2, 4.0))
             except httpx.HTTPStatusError as exc:
                 raise BinanceAPIError(f"Binance returned HTTP {exc.response.status_code}.") from exc
         raise BinanceAPIError(f"Binance request failed: {last_error}") from last_error

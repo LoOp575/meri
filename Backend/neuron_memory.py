@@ -24,6 +24,7 @@ Self-test:  python3 backend/neuron_memory.py
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from math import sqrt
 from typing import Any, Optional
 from uuid import uuid4
@@ -51,6 +52,13 @@ def wilson_lower_bound(successes: int, n: int, z: float = Z95) -> float:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+def _finite(v: Any, fallback: float = 0.0) -> float:
+    try:
+        n = float(v)
+        return n if math.isfinite(n) else fallback
+    except (TypeError, ValueError):
+        return fallback
 
 def pattern_signature(dendrites: dict[str, float]) -> str:
     """Dendrite [-1,+1] -> signature terkuantisasi (kunci pattern cortex)."""
@@ -177,9 +185,34 @@ class NeuronMemory:
                 "maxEpisodes": self.max_episodes}
 
     def _load(self, state: dict[str, Any]) -> None:
-        self.episodes = list(state.get("episodes") or [])
-        self.patterns = {k: dict(v) for k, v in (state.get("patterns") or {}).items()}
-        self.max_episodes = int(state.get("maxEpisodes") or MAX_EPISODES)
+        if not isinstance(state, dict):
+            return
+        cap = int(_finite(state.get("maxEpisodes", MAX_EPISODES), MAX_EPISODES))
+        self.max_episodes = max(1, min(cap, MAX_EPISODES))
+        raw_eps = state.get("episodes")
+        if isinstance(raw_eps, list):
+            self.episodes = [
+                dict(e) for e in raw_eps[-self.max_episodes:]
+                if isinstance(e, dict) and isinstance(e.get("id"), str)
+            ]
+        # Cortex dibangun ulang HANYA dari episode yang benar-benar tersedia.
+        # Mencegah pattern palsu dari state client dan akumulasi stale saat
+        # episode lama dibuang oleh ring buffer.
+        raw_pats = state.get("patterns") if isinstance(state.get("patterns"), dict) else {}
+        rebuilt: dict[str, dict[str, Any]] = {}
+        for ep in self.episodes:
+            if ep.get("status") != "CLOSED" or ep.get("success") is None:
+                continue
+            sig = ep.get("signature") or pattern_signature(ep.get("dendrites") or {})
+            if not sig:
+                continue
+            pat = rebuilt.setdefault(sig, {"n": 0, "successes": 0, "sumReturn": 0.0, "lastSeen": None})
+            pat["n"] += 1
+            pat["successes"] += 1 if ep["success"] else 0
+            pat["sumReturn"] += _finite(ep.get("realizedReturn"))
+            prev = raw_pats.get(sig)
+            pat["lastSeen"] = ep.get("ts") or (prev.get("lastSeen") if isinstance(prev, dict) else None)
+        self.patterns = rebuilt
 
     @classmethod
     def from_dict(cls, state: Optional[dict[str, Any]],

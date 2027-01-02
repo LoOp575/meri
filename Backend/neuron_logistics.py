@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 from math import tanh
-from typing import Any, Optional
+from typing import Any
 
 LOGISTIC_VERSION = "neuron-logistic-v1.0-provisional"
 
@@ -71,7 +71,7 @@ def fit_weights(init_weights: dict[str, float],
                 data: list[tuple[dict[str, float], float]],
                 epochs: int = EPOCHS, lr: float = LR,
                 l2: float = L2) -> dict[str, float]:
-    """Gradient descent full-batch pada loss 0.5*(t - tanh(w·x))^2 + l2*||w||²."""
+    """Gradient descent full-batch pada loss 0.5*(t - tanh(w·x))^2 + 0.5*l2*||w||²."""
     w = {k: float(init_weights.get(k, 0.0)) for k in init_weights}
     n = len(data)
     if n == 0:

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from flask import Blueprint, jsonify, request, send_from_directory
+from flask import Blueprint, jsonify, request, send_from_directory, abort
 import httpx
 
 try:  # package import in tests; top-level import when Backend/Server.py is entrypoint
@@ -14,6 +14,7 @@ try:  # package import in tests; top-level import when Backend/Server.py is entr
     from .cyt_engine.data_pipeline import CYTDataPipeline
     from .cyt_engine.history_engine import build_history
     from .cyt_engine.binance_client import BinanceFuturesClient
+    from .cyt_engine.candle_store import CandleStore
     from .cyt_engine.scanner_engine import classify_analysis
     from .cyt_engine.live_pressure import build_live_pressure
 except ImportError:  # pragma: no cover - deployment entrypoint compatibility
@@ -21,12 +22,14 @@ except ImportError:  # pragma: no cover - deployment entrypoint compatibility
     from cyt_engine.data_pipeline import CYTDataPipeline
     from cyt_engine.history_engine import build_history
     from cyt_engine.binance_client import BinanceFuturesClient
+    from cyt_engine.candle_store import CandleStore
     from cyt_engine.scanner_engine import classify_analysis
     from cyt_engine.live_pressure import build_live_pressure
 
 cyt_bp = Blueprint("cyt_review", __name__, url_prefix="/api/cyt")
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
 REVIEW_CANDLES = 179  # 90 rolling points x 90-candle lookback
+EXCHANGE_STORE = CandleStore(ttl_seconds=300.0, max_entries=10)
 
 
 def _error(message: str, status: int = 400):
@@ -44,7 +47,7 @@ def _load_closed_candles(symbol: str) -> list[dict[str, Any]]:
     """Fetch one bounded symbol request; network work is kept outside formula modules."""
     pipeline = CYTDataPipeline(
         candle_limit=REVIEW_CANDLES + 1,  # one extra slot because Binance includes the live daily candle
-        min_candles=90,
+        min_candles=REVIEW_CANDLES,       # 179 closed candles needed for 90 point-in-time history
         batch_size=1,
     )
     batch = asyncio.run(pipeline.scan_batch([symbol]))
@@ -67,7 +70,7 @@ def cyt_review_ui():
 def cyt_review_page(symbol: str):
     """Serve the coin-specific Review route; the client fetches live CYT data."""
     if not SYMBOL_RE.fullmatch(symbol.upper()):
-        return _error("Invalid futures symbol.")
+        abort(404)
     ui_dir = Path(__file__).resolve().parent / "cyt_ui"
     return send_from_directory(ui_dir, "index.html")
 
@@ -106,7 +109,10 @@ def cyt_scan_batch():
                 min_candles=90,
                 batch_size=min(batch_size, 5),
             )
-            symbols = await pipeline.discover_universe(client)
+            symbols = EXCHANGE_STORE.get("binance:futures:usdt_perpetuals")
+            if symbols is None:
+                symbols = await pipeline.discover_universe(client)
+                EXCHANGE_STORE.set("binance:futures:usdt_perpetuals", symbols)
             selected = symbols[offset:offset + batch_size]
             if not selected:
                 return {
@@ -215,8 +221,10 @@ def cyt_review():
         candles = _load_closed_candles(symbol)
         analysis = analyze_symbol(symbol, candles[-90:])
         history = build_history(symbol, candles, points=90, window=90)
+        ok = bool(analysis.get("ok") and history.get("ok"))
         return jsonify({
-            "ok": bool(analysis.get("ok") and history.get("ok")),
+            "ok": ok,
+            "error": None if ok else (history.get("reason") or analysis.get("reason")),
             "symbol": symbol,
             "source": "Binance USD-M Futures",
             "interval": "1d",

@@ -29,6 +29,7 @@ Self-test:  python3 backend/neuron_core.py
 
 from __future__ import annotations
 
+import math
 from math import sqrt, tanh
 from typing import Any, Optional
 
@@ -60,6 +61,13 @@ def sat(x: float) -> float:
 
 def clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
+
+def _finite(v: Any, fallback: float = 0.0) -> float:
+    try:
+        n = float(v)
+        return n if math.isfinite(n) else fallback
+    except (TypeError, ValueError):
+        return fallback
 
 def _target(realized_return: float) -> float:
     """Realized return di-scale ke [-1, +1]: +5% -> +1, -5% -> -1."""
@@ -153,14 +161,16 @@ class Neuron:
                 "cache": dict(self.cache), "nUpdates": self.n_updates}
 
     def _load(self, state: dict[str, Any]) -> None:
-        w = state.get("weights") or {}
-        c = state.get("cache") or {}
+        if not isinstance(state, dict):
+            return
+        w = state.get("weights") if isinstance(state.get("weights"), dict) else {}
+        c = state.get("cache") if isinstance(state.get("cache"), dict) else {}
         for k in self.weights:
             if k in w:
-                self.weights[k] = clamp(float(w[k]), -W_CAP, W_CAP)
+                self.weights[k] = clamp(_finite(w[k]), -W_CAP, W_CAP)
             if k in c:
-                self.cache[k] = max(0.0, float(c[k]))
-        self.n_updates = int(state.get("nUpdates", 0))
+                self.cache[k] = clamp(_finite(c[k]), 0.0, 1e12)
+        self.n_updates = max(0, int(_finite(state.get("nUpdates", 0))))
 
     @classmethod
     def from_dict(cls, state: Optional[dict[str, Any]]) -> "Neuron":
@@ -184,7 +194,8 @@ def build_dendrites(
         d["screenSignal"] = clamp(2.0 * float(sc.get("pAcceleration") or 0.0) - 1.0, -1.0, 1.0)
         d["demandQuality"] = clamp(float(sc.get("demandQuality") or 0.0) / 50.0 - 1.0, -1.0, 1.0)
         d["stability"] = clamp(1.0 - 2.0 * float(sc.get("instability") or 0.0) / 100.0, -1.0, 1.0)
-        d["rvol"] = sat(float(f.get("rvol", 1.0) or 1.0) - 1.0)
+        rvol = f.get("rvol", 1.0)
+        d["rvol"] = sat(_finite(1.0 if rvol is None else rvol, 1.0) - 1.0)
         d["vwapDist"] = sat(float(f.get("closeVsVwap20", 0.0) or 0.0))
     if fp and fp.get("ok"):
         m = fp.get("metrics") or {}

@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
-import requests
+import httpx
 from flask import Flask, jsonify, request
 
 # --- Import modul lokal (nama file persis seperti di repo) -------------------
@@ -28,8 +28,11 @@ from cyt_routes import cyt_bp
 app = Flask(__name__)
 app.register_blueprint(cyt_bp)
 
-BINANCE = "https://api.binance.com"
+# Sumber data disamakan dengan cyt_engine (Binance USD-M Futures) agar
+# /api/screen-v2 dan /api/cyt/* tidak mencampur spot vs futures.
+BINANCE = "https://fapi.binance.com/fapi/v1"
 CACHE_TTL = 300  # detik
+CACHE_MAX = 500
 _cache: dict[str, tuple[float, Any]] = {}
 
 
@@ -39,16 +42,18 @@ _cache: dict[str, tuple[float, Any]] = {}
 
 def _cache_get(key: str) -> Optional[Any]:
     hit = _cache.get(key)
-    if hit and time.time() - hit[0] < CACHE_TTL:
+    if hit and time.monotonic() - hit[0] < CACHE_TTL:
         return hit[1]
     return None
 
 def _cache_put(key: str, val: Any) -> None:
-    _cache[key] = (time.time(), val)
+    if key not in _cache and len(_cache) >= CACHE_MAX:
+        _cache.pop(next(iter(_cache)), None)
+    _cache[key] = (time.monotonic(), val)
 
 def _fetch_klines(symbol: str, limit: int = 120) -> list[list]:
-    r = requests.get(
-        f"{BINANCE}/api/v3/klines",
+    r = httpx.get(
+        f"{BINANCE}/klines",
         params={"symbol": symbol.upper(), "interval": "1d", "limit": limit},
         timeout=15,
     )
@@ -122,7 +127,7 @@ def api_screen_v2():
         return _err("parameter ?symbol= wajib, contoh: ?symbol=BTCUSDT")
     try:
         result = _screen_v2(symbol)
-    except requests.HTTPError as e:
+    except httpx.HTTPStatusError as e:
         return _err(f"symbol tidak valid / Binance error: {e}", 404)
     except Exception as e:
         return _err(f"screening gagal: {e}", 500)
@@ -171,16 +176,20 @@ def api_neuron_episode_close():
     ep_in = b.get("episode") or {}
     if not ep_in.get("id") or b.get("realizedReturn") is None:
         return _err("body wajib: {episode: {id, dendrites,...}, realizedReturn}")
+    try:
+        realized = float(b["realizedReturn"])
+    except (TypeError, ValueError):
+        return _err("realizedReturn harus berupa angka.")
     memory = NeuronMemory.from_dict(b.get("memoryState"))
     try:
-        ep = memory.close_episode(str(ep_in["id"]), float(b["realizedReturn"]))
+        ep = memory.close_episode(str(ep_in["id"]), realized)
     except KeyError as e:
         return _err(str(e), 404)
 
     learn, neuron_state = None, b.get("neuronState")
     if neuron_state and ep_in.get("dendrites"):
         neuron = Neuron.from_dict(neuron_state)
-        learn = neuron.update(ep_in["dendrites"], float(b["realizedReturn"]))
+        learn = neuron.update(ep_in["dendrites"], realized)
         neuron_state = neuron.to_dict()
 
     return jsonify({
