@@ -16,6 +16,7 @@ try:  # package import in tests; top-level import when Backend/Server.py is entr
     from .cyt_engine.binance_client import BinanceFuturesClient
     from .cyt_engine.scanner_engine import classify_analysis
     from .cyt_engine.live_pressure import build_live_pressure
+    from .cyt_engine.factor_preview import build_factor_preview
 except ImportError:  # pragma: no cover - deployment entrypoint compatibility
     from cyt_engine.analysis_engine import analyze_symbol
     from cyt_engine.data_pipeline import CYTDataPipeline
@@ -23,6 +24,7 @@ except ImportError:  # pragma: no cover - deployment entrypoint compatibility
     from cyt_engine.binance_client import BinanceFuturesClient
     from cyt_engine.scanner_engine import classify_analysis
     from cyt_engine.live_pressure import build_live_pressure
+    from cyt_engine.factor_preview import build_factor_preview
 
 cyt_bp = Blueprint("cyt_review", __name__, url_prefix="/api/cyt")
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
@@ -203,6 +205,28 @@ def cyt_review_live(symbol: str):
         return jsonify(_load_live_market(symbol))
     except Exception as exc:
         return _error(f"Live Review data unavailable: {exc}", 502)
+
+
+@cyt_bp.get("/factor-live/<symbol>")
+def cyt_review_factor_live(symbol: str):
+    """Review-only provisional CYT factor point; never feeds Scanner or verdicts."""
+    symbol = symbol.strip().upper()
+    if not SYMBOL_RE.fullmatch(symbol):
+        return _error("Invalid futures symbol.")
+    try:
+        candles = _load_closed_candles(symbol)
+        live = _load_live_market(symbol)
+        current_candle = live.get("currentCandle")
+        if not isinstance(current_candle, dict):
+            raise ValueError("Current Binance candle is unavailable.")
+        preview = build_factor_preview(
+            candles,
+            current_candle,
+            live.get("elapsedFraction", 0.0),
+        )
+        return jsonify(preview)
+    except Exception as exc:
+        return _error(f"CYT factor preview unavailable: {exc}", 502)
 
 
 @cyt_bp.get("/review")
