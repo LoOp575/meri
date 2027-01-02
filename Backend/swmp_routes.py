@@ -247,14 +247,14 @@ def analyze(
             }
 
     meta = supply_meta or {}
-    supply_source = meta.get("source") or "User input"
+    supply_source = meta.get("source") or "CoinGlass"
     supply_status = (
         "AVAILABLE" if supply_now and supply_90d
         else ("PARTIAL" if supply_now or supply_90d else "INSUFFICIENT")
     )
     supply_warning = meta.get("warning") or (
         None if supply_now and supply_90d
-        else "Masukkan circulating supply sekarang dan 90 hari lalu, atau set COINGLASS_API_KEY. Mesin tidak menebak suplai historis."
+        else "CoinGlass tidak menyediakan circulating supply sekarang dan histori 90 hari. Pastikan API key dan akses paket tersedia."
     )
     total_supply = meta.get("totalSupply")
     supply_growth = _growth(supply_now, supply_90d) if supply_now and supply_90d else None
