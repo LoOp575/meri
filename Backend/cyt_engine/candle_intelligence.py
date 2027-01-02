@@ -262,8 +262,12 @@ def analyze_candles(candles: list[dict[str, Any]]) -> dict[str, Any]:
         obv[i] = obv[i - 1] + (volumes[i] if closes[i] > closes[i - 1] else (-volumes[i] if closes[i] < closes[i - 1] else 0.0))
     macd_fast, macd_slow = _ema(closes, 12), _ema(closes, 26)
     macd_line = [(macd_fast[i] - macd_slow[i]) if macd_fast[i] is not None and macd_slow[i] is not None else None for i in range(len(rows))]
-    macd_values = [float(x or 0.0) for x in macd_line]
-    signal = _ema(macd_values, 9)
+    macd_values = [float(x) for x in macd_line if x is not None]
+    compact_signal = _ema(macd_values, 9)
+    signal: list[float | None] = [None] * len(rows)
+    valid_macd_indices = [j for j, value in enumerate(macd_line) if value is not None]
+    for compact_i, original_i in enumerate(valid_macd_indices):
+        signal[original_i] = compact_signal[compact_i]
     bb_mid, bb_upper, bb_lower = _bollinger(closes, 20, 2.0)
     williams: list[float | None] = [None] * len(rows)
     for i in range(13, len(rows)):
@@ -271,8 +275,9 @@ def analyze_candles(candles: list[dict[str, Any]]) -> dict[str, Any]:
         williams[i] = -100.0 * (hh - closes[i]) / (hh - ll) if hh > ll else 0.0
 
     i = len(rows) - 1
-    cloud_top = max(span_a[i], span_b[i]) if span_a[i] is not None and span_b[i] is not None else None
-    cloud_bottom = min(span_a[i], span_b[i]) if span_a[i] is not None and span_b[i] is not None else None
+    cloud_idx = i - 26  # cloud currently visible was calculated 26 periods earlier
+    cloud_top = max(span_a[cloud_idx], span_b[cloud_idx]) if cloud_idx >= 0 and span_a[cloud_idx] is not None and span_b[cloud_idx] is not None else None
+    cloud_bottom = min(span_a[cloud_idx], span_b[cloud_idx]) if cloud_idx >= 0 and span_a[cloud_idx] is not None and span_b[cloud_idx] is not None else None
     if cloud_top is None:
         cloud_position = "UNAVAILABLE"
     elif closes[i] > cloud_top:
@@ -289,7 +294,8 @@ def analyze_candles(candles: list[dict[str, Any]]) -> dict[str, Any]:
     indicators = {
         "ichimoku": {"tenkan": clean(last(tenkan)), "kijun": clean(last(kijun)),
                      "senkouA": clean(last(span_a)), "senkouB": clean(last(span_b)),
-                     "cloudPosition": cloud_position,
+                     "cloudPosition": cloud_position, "chikouValue": clean(closes[i]),
+                     "chikouReferenceClose26": clean(closes[i - 26]) if i >= 26 else None,
                      "tenkanKijun": "BULLISH" if last(tenkan) is not None and last(kijun) is not None and last(tenkan) > last(kijun) else ("BEARISH" if last(tenkan) is not None and last(kijun) is not None and last(tenkan) < last(kijun) else "NEUTRAL"),
                      "note": "Senkou spans are computed from current available values; chart displacement of 26 periods is a display convention, not future data."},
         "atr14": {"value": clean(last(atr)), "percentOfClose": clean((last(atr) / closes[i] * 100.0) if last(atr) is not None and closes[i] else None)},
