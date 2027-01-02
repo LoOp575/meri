@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 import time
 from pathlib import Path
@@ -13,6 +14,71 @@ from flask import Blueprint, jsonify, request, send_from_directory
 swmp_bp = Blueprint("swmp", __name__)
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
 BASE = "https://fapi.binance.com"
+COINGLASS_BASE = "https://open-api-v4.coinglass.com"
+COINGLASS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+COINGLASS_CACHE_TTL = 6 * 60 * 60
+
+
+def _coinglass_supply(futures_symbol: str) -> dict[str, Any]:
+    """Return latest and ~90-day-old daily circulating supply snapshots."""
+    api_key = os.getenv("COINGLASS_API_KEY", "").strip()
+    if not api_key:
+        return {"current": None, "old": None, "current_ts": None, "old_ts": None,
+                "source": "CoinGlass", "status": "MISSING_API_KEY",
+                "warning": "COINGLASS_API_KEY belum tersedia di environment."}
+
+    asset = futures_symbol[:-4] if futures_symbol.endswith("USDT") else futures_symbol
+    cached = COINGLASS_CACHE.get(asset)
+    if cached and time.time() - cached[0] < COINGLASS_CACHE_TTL:
+        return cached[1]
+
+    try:
+        response = httpx.get(
+            f"{COINGLASS_BASE}/api/coin/market-data-history",
+            params={"symbol": asset},
+            headers={"CG-API-KEY": api_key, "accept": "application/json"},
+            timeout=18.0,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if str(payload.get("code")) != "0":
+            raise ValueError(str(payload.get("msg") or "CoinGlass returned a non-zero business code"))
+
+        rows = payload.get("data") or []
+        rows = sorted(
+            (row for row in rows if isinstance(row, dict) and row.get("timestamp") is not None),
+            key=lambda row: int(row.get("timestamp", 0)),
+        )
+        if not rows:
+            result = {"current": None, "old": None, "current_ts": None, "old_ts": None,
+                      "source": "CoinGlass", "status": "NO_HISTORY",
+                      "warning": f"CoinGlass tidak memiliki histori supply untuk aset {asset}."}
+        else:
+            latest = rows[-1]
+            target_ts = int(latest["timestamp"]) - 90 * 24 * 60 * 60 * 1000
+            old = next((row for row in reversed(rows) if int(row["timestamp"]) <= target_ts), None)
+            current_supply = _safe_float(latest.get("circulating_supply"), 0.0)
+            old_supply = _safe_float(old.get("circulating_supply"), 0.0) if old else 0.0
+            result = {
+                "current": current_supply or None,
+                "old": old_supply or None,
+                "current_ts": int(latest["timestamp"]),
+                "old_ts": int(old["timestamp"]) if old else None,
+                "source": "CoinGlass",
+                "status": "AVAILABLE" if current_supply > 0 and old_supply > 0 else (
+                    "HISTORY_UNDER_90D" if current_supply > 0 else "NO_SUPPLY_VALUE"
+                ),
+                "warning": None if current_supply > 0 and old_supply > 0 else (
+                    "Histori aset belum mencapai 90 hari; supply 90D lalu tidak tersedia."
+                    if current_supply > 0 else "CoinGlass tidak mengembalikan nilai circulating supply yang valid."
+                ),
+            }
+        COINGLASS_CACHE[asset] = (time.time(), result)
+        return result
+    except Exception as exc:
+        return {"current": None, "old": None, "current_ts": None, "old_ts": None,
+                "source": "CoinGlass", "status": "API_ERROR",
+                "warning": f"CoinGlass supply tidak tersedia: {type(exc).__name__}"}
 
 
 def _get(client: httpx.Client, path: str, params: dict[str, Any] | None = None):
@@ -49,7 +115,7 @@ def _depth_value(levels: list[list[str]], mid: float, band: float, asks: bool) -
     return total
 
 
-def analyze(symbol: str, supply_now: float | None, supply_90d: float | None) -> dict[str, Any]:
+def analyze(symbol: str, supply_now: float | None = None, supply_90d: float | None = None) -> dict[str, Any]:
     with httpx.Client(timeout=12.0, headers={"accept": "application/json", "user-agent": "MERI-SWMP/1.0"}) as client:
         info = _get(client, "/fapi/v1/exchangeInfo")
         contract = next((s for s in info.get("symbols", []) if s.get("symbol") == symbol), None)
@@ -100,6 +166,15 @@ def analyze(symbol: str, supply_now: float | None, supply_90d: float | None) -> 
                 "bidUsdt": _depth_value(bids, mid, band, False),
             }
 
+    cg_supply = _coinglass_supply(symbol)
+    # Manual query parameters remain as a fallback only when CoinGlass has no usable value.
+    if cg_supply.get("current"):
+        supply_now = cg_supply["current"]
+    if cg_supply.get("old"):
+        supply_90d = cg_supply["old"]
+    supply_source = "CoinGlass" if cg_supply.get("current") else (
+        "Manual fallback" if supply_now and supply_90d else "CoinGlass unavailable"
+    )
     supply_growth = _growth(supply_now, supply_90d) if supply_now and supply_90d else None
     market_cap = mid * supply_now if supply_now else None
     swv = base_30 / supply_now * 100 if supply_now else None
@@ -120,9 +195,11 @@ def analyze(symbol: str, supply_now: float | None, supply_90d: float | None) -> 
         "asOf": int(time.time() * 1000), "price": mid, "closedCandles": len(candles),
         "periodDays": 30, "supply": {
             "circulatingNow": supply_now, "circulating90dAgo": supply_90d,
-            "growth90d": supply_growth, "source": "User input",
-            "status": "AVAILABLE" if supply_now and supply_90d else "INSUFFICIENT",
-            "warning": None if supply_now and supply_90d else "Masukkan circulating supply sekarang dan 90 hari lalu. Mesin tidak menebak suplai historis."
+            "growth90d": supply_growth, "source": supply_source,
+            "status": "AVAILABLE" if supply_now and supply_90d else cg_supply.get("status", "INSUFFICIENT"),
+            "currentAsOf": cg_supply.get("current_ts"),
+            "historicalAsOf": cg_supply.get("old_ts"),
+            "warning": None if supply_now and supply_90d else cg_supply.get("warning") or "Circulating supply tidak tersedia. Metrik berbobot supply dinonaktifkan."
         },
         "volume": {
             "base30d": base_30, "basePrev30d": base_prev, "baseGrowth": _growth(base_30, base_prev),
