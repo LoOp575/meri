@@ -11,7 +11,7 @@ import httpx
 
 try:  # package import in tests; top-level import when Backend/Server.py is entrypoint
     from .cyt_engine.analysis_engine import analyze_symbol
-    from .cyt_engine.data_pipeline import CYTDataPipeline
+    from .cyt_engine.data_pipeline import CYTDataPipeline, normalize_closed_klines
     from .cyt_engine.history_engine import build_history
     from .cyt_engine.binance_client import BinanceFuturesClient
     from .cyt_engine.scanner_engine import classify_analysis
@@ -19,7 +19,7 @@ try:  # package import in tests; top-level import when Backend/Server.py is entr
     from .cyt_engine.factor_preview import build_factor_preview
 except ImportError:  # pragma: no cover - deployment entrypoint compatibility
     from cyt_engine.analysis_engine import analyze_symbol
-    from cyt_engine.data_pipeline import CYTDataPipeline
+    from cyt_engine.data_pipeline import CYTDataPipeline, normalize_closed_klines
     from cyt_engine.history_engine import build_history
     from cyt_engine.binance_client import BinanceFuturesClient
     from cyt_engine.scanner_engine import classify_analysis
@@ -214,8 +214,19 @@ def cyt_review_factor_live(symbol: str):
     if not SYMBOL_RE.fullmatch(symbol):
         return _error("Invalid futures symbol.")
     try:
-        candles = _load_closed_candles(symbol)
-        live = _load_live_market(symbol)
+        base = "https://fapi.binance.com/fapi/v1"
+        with httpx.Client(timeout=8.0, headers={"accept": "application/json", "user-agent": "MERI-Review-Factor/1.0"}) as client:
+            response = client.get(
+                f"{base}/klines",
+                params={"symbol": symbol, "interval": "1d", "limit": REVIEW_CANDLES + 1},
+            )
+            response.raise_for_status()
+            raw_klines = response.json()
+            price_response = client.get(f"{base}/ticker/price", params={"symbol": symbol})
+            price_response.raise_for_status()
+            last_price = float(price_response.json()["price"])
+        candles = normalize_closed_klines(raw_klines)
+        live = build_live_pressure(symbol, raw_klines, last_price)
         current_candle = live.get("currentCandle")
         if not isinstance(current_candle, dict):
             raise ValueError("Current Binance candle is unavailable.")
