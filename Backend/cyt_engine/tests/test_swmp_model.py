@@ -72,7 +72,8 @@ def test_supply_is_optional_weight_not_a_hard_gate():
     assert with_supply["status"] == "CALCULATED"
     assert with_supply["supplyWeightApplied"] is True
     assert with_supply["spotDemandPctOfSupply"] is not None
-    assert with_supply["estimatedPumpPct"] == without_supply["estimatedPumpPct"]
+    assert with_supply["supplyMultiplier"] > 1.0
+    assert with_supply["estimatedPumpPct"] > without_supply["estimatedPumpPct"]
 
 
 def test_negative_spot_net_buy_does_not_create_positive_pump_pressure():
