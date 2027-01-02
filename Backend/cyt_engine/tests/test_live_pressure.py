@@ -10,9 +10,10 @@ def _rows(now):
                      str(close), "1000", open_time + 86_399_999,
                      "100000", "100", "500", "50000", True])
     # Current open candle: price recovering with dominant taker buys.
+    # REST field 11 is a nonzero trade count, not a candle-closed flag.
     open_time = now - 3_600_000
     rows.append([open_time, "91", "96", "90", "95", "1200",
-                 open_time + 86_399_999, "110000", "120", "720", "66000", False])
+                 open_time + 86_399_999, "110000", "120", "720", "66000", 250])
     return rows
 
 
@@ -28,7 +29,7 @@ def test_live_pressure_detects_bullish_pressure_before_close():
 def test_closed_candle_is_marked_confirmed():
     now = 1_800_000_000_000
     rows = _rows(now)
-    rows[-1][11] = True
+    rows[-1][6] = now - 1
     result = build_live_pressure("BTCUSDT", rows, 95.0, now)
     assert result["dataMode"] == "CONFIRMED"
     assert result["reversalState"] == "CONFIRMED_CANDLE_CLOSED"
