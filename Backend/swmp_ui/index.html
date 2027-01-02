@@ -9,8 +9,8 @@
 <section class="panel"><form class="form" id="form">
 <div class="field"><label for="symbol">Futures symbol</label><input id="symbol" value="MAGMAUSDT" maxlength="30" autocomplete="off" required></div>
 <button class="btn" id="run">ANALYZE COIN ↗</button></form>
-<div class="status" id="status">Masukkan simbol koin yang ingin dianalisis. Supply tidak disediakan Binance dan tidak akan ditebak.</div>
-<div class="warning">Binance API Key dibaca dari environment BINANCE_API_KEY dan BINANCE_API_SECRET. Market data Spot dan USD-M Futures diambil dari Binance. Binance tidak menyediakan circulating supply, sehingga Maximum Pump tetap DATA_INSUFFICIENT sampai ada sumber supply yang valid.</div></section>
+<div class="status" id="status">Masukkan simbol. SWMP akan mengumpulkan data Binance Spot dan USD-M Futures.</div>
+<div class="warning">Binance menjadi sumber utama data pasar. Circulating supply ditampung jika field CMCCirculatingSupply tersedia dari Futures openInterestHist (data CMC); total/max supply tidak diasumsikan dan field yang hilang tetap N/A.</div></section>
 <section id="results" class="hidden">
 <div class="grid" id="metrics"></div>
 <section class="panel" style="margin-top:14px"><h2 class="section-title">MAXIMUM PUMP ESTIMATE · HASIL UTAMA</h2><div id="scenarios"></div><div class="warning">Tidak ada batas persentase buatan. Estimasi dihitung dari net buy Spot relatif terhadap circulating supply, dikalikan penyesuaian turnover Spot. Futures ditampilkan terpisah dan tidak dianggap akumulasi token Spot.</div></section>
@@ -22,6 +22,12 @@
 <section class="panel"><h2 class="section-title">ORDER BOOK DEPTH SNAPSHOT</h2><div id="depthRows"></div></section>
 <section class="panel"><h2 class="section-title">MODEL STATUS & INTERPRETATION</h2><div id="modelRows"></div></section>
 </div>
+<section class="panel"><h2 class="section-title">COIN DATA CENTER · NORMALIZED DATA</h2><div class="two">
+<div><h3 class="section-title">COIN IDENTITY & LISTING</h3><div id="coinInfo"></div></div>
+<div><h3 class="section-title">SUPPLY REGISTRY</h3><div id="supplyInfo"></div></div>
+<div><h3 class="section-title">SPOT MARKET SNAPSHOT</h3><div id="spotInfo"></div></div>
+<div><h3 class="section-title">USD-M FUTURES SNAPSHOT</h3><div id="futuresInfo"></div></div>
+</div><h3 class="section-title" style="margin-top:16px">DATA QUALITY & PROVENANCE</h3><div id="dataMeta"></div></section>
 </section></main>
 <script>
 const $=id=>document.getElementById(id);
@@ -65,5 +71,12 @@ function render(d){
  $("flowRows").innerHTML=row("Spot volume",usd(p.spot&&p.spot.volumeQuote))+row("Spot buy",usd(p.spot&&p.spot.buyQuote))+row("Spot sell",usd(p.spot&&p.spot.sellQuote))+row("Spot net buy",usd(p.spotNetBuyQuote))+row("Futures volume",usd(p.futures&&p.futures.volumeQuote))+row("Futures buy",usd(p.futures&&p.futures.buyQuote))+row("Futures sell",usd(p.futures&&p.futures.sellQuote))+row("Futures net buy",usd(p.futuresNetBuyQuote))+row("Futures 30D price return",pct(der.futuresPriceReturn30d))+row("Futures treatment",p.futuresTreatment||"Separate")+row("Binance API Key",d.binanceAuth&&d.binanceAuth.apiKeyConfigured?"CONFIGURED":"NOT CONFIGURED")+row("Binance API Secret",d.binanceAuth&&d.binanceAuth.apiSecretConfigured?"CONFIGURED":"NOT CONFIGURED")+row("Authentication",d.binanceAuth&&d.binanceAuth.authentication||"PUBLIC_ONLY");
  $("depthRows").innerHTML="<b>USD-M Futures</b>"+Object.entries(d.liquidity.depth).map(([k,x])=>row("±"+k, "Ask "+usd(x.askUsdt)+" · Bid "+usd(x.bidUsdt))).join("")+row("Best bid",num(d.liquidity.bestBid,8))+row("Best ask",num(d.liquidity.bestAsk,8))+"<b>Spot</b>"+Object.entries(d.liquidity.spotDepth||{}).map(([k,x])=>row("±"+k, "Ask "+usd(x.askUsdt)+" · Bid "+usd(x.bidUsdt))).join("")+row("Spot best bid",num(d.liquidity.spotBestBid,8))+row("Spot best ask",num(d.liquidity.spotBestAsk,8));
  $("modelRows").innerHTML=row("Pump model status",p.status||"DATA_INSUFFICIENT")+row("Formula",p.formula||"N/A")+row("Spot demand / supply",p.spotDemandPctOfSupply===undefined?"N/A":num(p.spotDemandPctOfSupply,4)+"%")+row("Spot turnover / supply",p.spotTurnoverPctOfSupply===undefined?"N/A":num(p.spotTurnoverPctOfSupply,4)+"%")+row("Futures treatment",p.futuresTreatment||"N/A")+row("Horizon",p.horizon||"N/A")+row("Hard cap applied",p.capApplied===false?"NO":"N/A")+row("Model note",p.warning||p.reason||"Per-coin historical response calibration")+(d.warnings&&d.warnings.length?row("Data warnings",d.warnings.join(" · ")):"");
+ const cd=d.coinData||{},coin=cd.coin||{},sup=cd.supply||{},sp=cd.spot||{},fu=cd.futures||{},meta=cd.metadata||{};
+ $("coinInfo").innerHTML=row("Symbol",coin.symbol||d.symbol)+row("Base asset",coin.baseAsset||"N/A")+row("Quote asset",coin.quoteAsset||"N/A")+row("Spot listed",coin.spotAvailable?"YES":"NO / UNKNOWN")+row("USD-M Futures",coin.futuresAvailable?"YES":"NO")+row("Contract type",coin.contractType||"N/A")+row("Trading status",coin.tradingStatus||"N/A")+row("Onboard date",coin.listingMetadata&&coin.listingMetadata.onboardDate||"N/A");
+ $("supplyInfo").innerHTML=row("Circulating supply",num(sup.circulating,0))+row("Total supply",num(sup.total,0))+row("Max supply",num(sup.max,0))+row("Supply source",sup.source||"NOT REPORTED")+row("Source timestamp",sup.sourceTimestamp?new Date(Number(sup.sourceTimestamp)).toLocaleString():"N/A")+row("Supply status",sup.status||"UNKNOWN")+row("Note",sup.note||"N/A");
+ $("spotInfo").innerHTML=row("Last price",num(sp.lastPrice,10))+row("24H change",num(sp.priceChangePercent,3)+"%")+row("Base volume",num(sp.baseVolume,4))+row("Quote volume",usd(sp.quoteVolume))+row("Weighted average",num(sp.weightedAveragePrice,10))+row("Trade count",num(sp.tradeCount,0))+row("Best bid / ask",num(sp.bestBid,10)+" / "+num(sp.bestAsk,10))+row("Source",sp.source||"N/A");
+ $("futuresInfo").innerHTML=row("Last price",num(fu.lastPrice,10))+row("24H change",num(fu.priceChangePercent,3)+"%")+row("Base volume",num(fu.baseVolume,4))+row("Quote volume",usd(fu.quoteVolume))+row("Weighted average",num(fu.weightedAveragePrice,10))+row("Trade count",num(fu.tradeCount,0))+row("Best bid / ask",num(fu.bestBid,10)+" / "+num(fu.bestAsk,10))+row("OI history samples",num((fu.openInterestHistory||[]).length,0))+row("Source",fu.source||"N/A");
+ $("dataMeta").innerHTML=row("Schema version",cd.schemaVersion||"N/A")+row("Primary provider",meta.primaryProvider||"N/A")+row("Fetched at",meta.fetchedAt?new Date(meta.fetchedAt).toLocaleString():"N/A")+row("Missing fields",(meta.missingFields||[]).join(", ")||"None")+row("Coverage",meta.coverageNote||"N/A")+row("Warnings",(meta.warnings||[]).join(" · ")||"None");
+
 }
 </script></body></html>
