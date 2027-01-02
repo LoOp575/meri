@@ -18,9 +18,11 @@ import httpx
 from flask import Blueprint, jsonify, request, send_from_directory
 
 try:  # package import
+    from .swmp_model import calculate_maximum_pump
     from . import coinglass
 except ImportError:  # top-level entrypoint (Backend/ sebagai cwd, Vercel)
     import coinglass
+    from swmp_model import calculate_maximum_pump
 
 swmp_bp = Blueprint("swmp", __name__)
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
@@ -175,13 +177,30 @@ def analyze(
                 warnings.append(f"{path}: {exc.message}")
                 return None
 
-        with ThreadPoolExecutor(max_workers=5) as pool:
+        def spot_klines() -> list:
+            try:
+                response = client.get(
+                    "https://api.binance.com/api/v3/klines",
+                    params={"symbol": symbol, "interval": "1d", "limit": 100},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, list):
+                    raise ValueError("Respons Binance Spot klines bukan array.")
+                return payload
+            except Exception as exc:
+                warnings.append(f"Binance Spot klines: {exc}")
+                return []
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
             f_raw = pool.submit(_get, client, "/fapi/v1/klines", {"symbol": symbol, "interval": "1d", "limit": 100})
+            f_spot = pool.submit(spot_klines)
             f_oi = pool.submit(optional, "/futures/data/openInterestHist", {"symbol": symbol, "period": "1d", "limit": 30})
             f_funding = pool.submit(optional, "/fapi/v1/fundingRate", {"symbol": symbol, "limit": 1000})
             f_ticker = pool.submit(_get, client, "/fapi/v1/ticker/24hr", {"symbol": symbol})
             f_depth = pool.submit(_get, client, "/fapi/v1/depth", {"symbol": symbol, "limit": 1000})
             raw = f_raw.result()
+            spot_raw = f_spot.result()
             oi_rows = f_oi.result() or []
             funding_rows = f_funding.result() or []
             ticker = f_ticker.result()
@@ -207,6 +226,17 @@ def analyze(
         nbf = net_quote / quote_30 if quote_30 > 0 else 0.0
         price_return_30 = close / _safe_float(candles[-31][4], close) - 1 if _safe_float(candles[-31][4]) > 0 else 0.0
 
+        spot_closed = [k for k in spot_raw if isinstance(k, list) and len(k) > 10 and int(k[6]) < now_ms]
+        spot_30 = spot_closed[-30:]
+        spot_quote_30 = sum(_safe_float(k[7]) for k in spot_30)
+        spot_base_30 = sum(_safe_float(k[5]) for k in spot_30)
+        spot_buy_quote_30 = sum(_safe_float(k[10]) for k in spot_30)
+        spot_buy_base_30 = sum(_safe_float(k[9]) for k in spot_30)
+        spot_sell_quote_30 = max(0.0, spot_quote_30 - spot_buy_quote_30)
+        spot_sell_base_30 = max(0.0, spot_base_30 - spot_buy_base_30)
+        spot_net_quote_30 = spot_buy_quote_30 - spot_sell_quote_30
+        spot_net_base_30 = spot_buy_base_30 - spot_sell_base_30
+
         oi_rows = sorted(oi_rows, key=lambda x: int(x.get("timestamp", 0))) if isinstance(oi_rows, list) else []
         oi_first = _safe_float(oi_rows[0].get("sumOpenInterestValue")) if oi_rows else 0.0
         oi_last = _safe_float(oi_rows[-1].get("sumOpenInterestValue")) if oi_rows else 0.0
@@ -228,17 +258,31 @@ def analyze(
             }
 
     meta = supply_meta or {}
-    supply_source = meta.get("source") or "User input"
+    supply_source = meta.get("source") or "CoinGlass"
     supply_status = (
         "AVAILABLE" if supply_now and supply_90d
         else ("PARTIAL" if supply_now or supply_90d else "INSUFFICIENT")
     )
     supply_warning = meta.get("warning") or (
         None if supply_now and supply_90d
-        else "Masukkan circulating supply sekarang dan 90 hari lalu, atau set COINGLASS_API_KEY. Mesin tidak menebak suplai historis."
+        else "CoinGlass tidak menyediakan circulating supply sekarang dan histori 90 hari. Pastikan API key dan akses paket tersedia."
     )
     total_supply = meta.get("totalSupply")
     supply_growth = _growth(supply_now, supply_90d) if supply_now and supply_90d else None
+    supply_validation = "VALID"
+    if supply_now and total_supply and supply_now > total_supply:
+        supply_validation = "INVALID_CIRCULATING_EXCEEDS_TOTAL"
+        supply_warning = "Circulating supply melebihi total supply; estimasi pump dinonaktifkan."
+    pump = calculate_maximum_pump(
+        price=mid,
+        circulating_now=supply_now if supply_validation == "VALID" else None,
+        circulating_90d_ago=supply_90d,
+        spot_klines=spot_raw,
+        futures_klines=raw,
+        now_ms=now_ms,
+    )
+    if supply_validation != "VALID":
+        pump = {"status": "DATA_INSUFFICIENT", "reason": supply_warning}
     market_cap = mid * supply_now if supply_now else None
     swv = base_30 / supply_now * 100 if supply_now else None
     supply_net_pressure = net_base / supply_now * 100 if supply_now else None
@@ -254,31 +298,41 @@ def analyze(
         })
 
     return {
-        "ok": True, "symbol": symbol, "source": "Binance USD-M Futures",
+        "ok": True, "symbol": symbol, "source": "Binance Spot + USD-M Futures",
         "asOf": int(time.time() * 1000), "price": mid, "closedCandles": len(candles),
         "periodDays": 30, "supply": {
             "circulatingNow": supply_now, "circulating90dAgo": supply_90d,
             "totalSupply": total_supply,
             "growth90d": supply_growth, "source": supply_source,
             "status": supply_status,
+            "validation": supply_validation,
             "warning": supply_warning,
             "note": "Metrik SWMP memakai circulating supply (bukan total supply) untuk market cap dan turnover.",
         },
         "volume": {
-            "base30d": base_30, "basePrev30d": base_prev, "baseGrowth": _growth(base_30, base_prev),
-            "quote30dUsdt": quote_30, "quotePrev30dUsdt": quote_prev,
-            "quoteGrowth": _growth(quote_30, quote_prev), "priceReturn30d": price_return_30,
-            "takerBuyBase": buy_base_30, "takerSellBase": sell_base_30,
-            "takerBuyQuoteUsdt": buy_quote_30, "takerSellQuoteUsdt": sell_quote_30,
-            "netBuyBase": net_base, "netBuyUsdt": net_quote, "netBuyRatio": nbf,
-            "swvPct": swv, "netPressureSupplyPct": supply_net_pressure,
-            "supplyAdjustedNetPressurePct": sanp
+            "source": "Binance Spot",
+            "base30d": spot_base_30 if spot_30 else None,
+            "quote30dUsdt": spot_quote_30 if spot_30 else None,
+            "takerBuyBase": spot_buy_base_30 if spot_30 else None,
+            "takerSellBase": spot_sell_base_30 if spot_30 else None,
+            "takerBuyQuoteUsdt": spot_buy_quote_30 if spot_30 else None,
+            "takerSellQuoteUsdt": spot_sell_quote_30 if spot_30 else None,
+            "netBuyBase": spot_net_base_30 if spot_30 else None,
+            "netBuyUsdt": spot_net_quote_30 if spot_30 else None,
+            "spotCandles30d": len(spot_30),
+            "quoteGrowth": None, "priceReturn30d": price_return_30
         },
         "derivatives": {
             "oiValueFirstUsdt": oi_first or None, "oiValueLastUsdt": oi_last or None,
             "oiChange": oi_growth, "oiSamples": len(oi_rows),
             "fundingLatest": funding_last, "fundingMean": funding_avg,
-            "fundingSamples": len(funding_rows)
+            "fundingSamples": len(funding_rows),
+            "futuresVolume30dBase": base_30,
+            "futuresVolume30dQuoteUsdt": quote_30,
+            "futuresTakerBuyBase30d": buy_base_30,
+            "futuresTakerSellBase30d": sell_base_30,
+            "futuresNetBuyBase30d": net_base,
+            "futuresNetBuyQuote30dUsdt": net_quote
         },
         "liquidity": {
             "depth": depth_stats,
@@ -286,6 +340,7 @@ def analyze(
             "bestAsk": _safe_float(asks[0][0]) if asks else None,
             "warning": "Snapshot order book dapat berubah cepat; kedalaman hanya sampai rentang yang tersedia."
         },
+        "pumpEstimate": pump,
         "scenarios": target_rows,
         "warnings": warnings,
         "model": {
@@ -310,35 +365,16 @@ def swmp_analyze():
     symbol = (request.args.get("symbol") or "").strip().upper()
     if not SYMBOL_RE.fullmatch(symbol):
         return jsonify({"ok": False, "error": "Masukkan simbol futures, contoh GUSDT."}), 400
-    def _positive_arg(name: str) -> float | None:
-        value = _safe_float(request.args.get(name), 0.0)
-        return value if value > 0 else None
-
-    supply_now = _positive_arg("supply_now")
-    supply_90d = _positive_arg("supply_90d")
-    total_supply = _positive_arg("total_supply")
-    if supply_now is not None and supply_90d is not None:
-        supply_meta: dict[str, Any] = {
-            "source": "User input", "status": "AVAILABLE",
-            "warning": None, "totalSupply": total_supply,
-        }
-    else:
-        # Auto-fill opsional dari CoinGlass bila COINGLASS_API_KEY tersedia.
-        cg = coinglass.resolve_supply(symbol)
-        supply_now = supply_now or cg.get("circulatingNow")
-        supply_90d = supply_90d or cg.get("circulating90dAgo")
-        total_supply = total_supply or cg.get("totalSupply")
-        source = "User input + CoinGlass" if (supply_now or supply_90d) and (
-            request.args.get("supply_now") or request.args.get("supply_90d")
-        ) else "CoinGlass"
-        if not supply_now and not supply_90d:
-            source = "User input"
-        supply_meta = {
-            "source": source,
-            "status": cg.get("status", "INSUFFICIENT"),
-            "warning": cg.get("warning"),
-            "totalSupply": total_supply,
-        }
+    # Supply selalu diambil otomatis dari CoinGlass. Tidak menerima input manual.
+    cg = coinglass.resolve_supply(symbol)
+    supply_now = cg.get("circulatingNow")
+    supply_90d = cg.get("circulating90dAgo")
+    supply_meta: dict[str, Any] = {
+        "source": "CoinGlass",
+        "status": cg.get("status", "INSUFFICIENT"),
+        "warning": cg.get("warning"),
+        "totalSupply": cg.get("totalSupply"),
+    }
     try:
         result = analyze(symbol, supply_now, supply_90d, supply_meta=supply_meta)
         return jsonify(result)
