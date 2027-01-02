@@ -193,6 +193,12 @@ def analyze(
                 if not isinstance(payload, list):
                     raise ValueError("Respons Binance Spot klines bukan array.")
                 return payload
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 400:
+                    warnings.append(f"SPOT_NOT_LISTED: {symbol} tidak dikenali sebagai pasangan Spot Binance atau tidak aktif.")
+                else:
+                    warnings.append(f"Binance Spot HTTP {exc.response.status_code}: {exc}")
+                return []
             except Exception as exc:
                 warnings.append(f"Binance Spot data: {exc}")
                 return []
