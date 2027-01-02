@@ -15,6 +15,11 @@
 .loading{opacity:.5;pointer-events:none}.error{color:var(--red);font-size:12px}.empty{display:grid;place-items:center;height:100%;color:var(--muted);font-size:12px}
 @media(max-width:900px){.metrics{grid-template-columns:repeat(3,1fr)}.grid2,.details{grid-template-columns:1fr}}
 @media(max-width:560px){.shell{padding:16px 12px 28px}.top{align-items:flex-start}.topright{display:none}.metrics{grid-template-columns:repeat(2,1fr);gap:8px}.metric{padding:12px;min-height:88px}.metric .v{font-size:21px}.chartbox{height:230px}.chartbox.small{height:195px}.status{width:100%;margin:0}.toolbar{gap:8px}}
+
+.candle-section{margin-top:16px}.candle-chart-wrap{height:340px;position:relative;background:#0a1421;border:1px solid #20354a;border-radius:12px;padding:8px}.candle-chart-wrap canvas{width:100%;height:100%;display:block}.pattern-grid,.indicator-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.pattern-card,.indicator-card{background:#0b1624;border:1px solid #23384e;border-radius:11px;padding:12px;min-width:0}.pattern-card h3,.indicator-card h3{font-size:12px;margin:0 0 6px}.pattern-card p,.indicator-card p{font-size:11px;color:#a9bdd1;margin:6px 0 0}.pattern-status{font-size:9px;font-weight:900;letter-spacing:.8px;color:var(--yellow)}.indicator-value{font-size:20px;font-weight:850;color:var(--cyan);margin-top:5px;overflow-wrap:anywhere}.indicator-meta{font-size:10px;color:var(--muted)}.candle-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:12px}.candle-summary .metric{min-height:75px;padding:11px}.candle-summary .v{font-size:17px;margin-top:4px}.review-click-row{cursor:pointer}.review-click-row:hover{background:rgba(85,214,232,.07)}.section-note{font-size:10px;color:var(--muted);margin-top:10px}
+@media(max-width:900px){.pattern-grid,.indicator-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.pattern-grid,.indicator-grid{grid-template-columns:1fr}.candle-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.candle-chart-wrap{height:270px}}
+
 </style>
 </head>
 <body>
@@ -59,6 +64,25 @@
  <article class="panel"><div class="panelhead"><h2>MODEL INTERPRETATION</h2><span class="verdict" id="verdict">WAITING</span></div><ul class="list" id="reasons"><li>Load a futures symbol to begin analysis.</li></ul></article>
  <article class="panel"><div class="panelhead"><h2>MARKET CONTEXT</h2><span class="sub" id="bars">--</span></div><div id="context"><div class="kv"><span>Organic demand growth</span><b>--</b></div></div></article>
 </section>
+
+<section class="panel candle-section" id="candlePanel">
+ <div class="panelhead"><div><h2>CANDLE INTELLIGENCE</h2><div class="sub">Analisis pola dan indikator teknikal khusus Review · candle 1D yang sudah close</div></div><span class="verdict" id="candleState">WAITING</span></div>
+ <div class="candle-summary" id="candleSummary">
+  <article class="metric"><div class="k">LAST CANDLE</div><div class="v" id="lastCandleType">--</div><div class="hint">OHLC anatomy</div></article>
+  <article class="metric"><div class="k">BODY / RANGE</div><div class="v" id="bodyRatio">--</div><div class="hint">Body ratio</div></article>
+  <article class="metric"><div class="k">LOWER WICK</div><div class="v" id="lowerWick">--</div><div class="hint">Price rejection</div></article>
+  <article class="metric"><div class="k">CLV</div><div class="v" id="clv">--</div><div class="hint">Close location value</div></article>
+ </div>
+ <div class="panelhead"><div><h2>OHLC CANDLE CHART</h2><div class="sub">90 candle terakhir · Tenkan, Kijun, Bollinger overlay</div></div><span class="sub" id="candleChartLabel">--</span></div>
+ <div class="candle-chart-wrap"><canvas id="candleChart"></canvas></div>
+ <div class="panelhead" style="margin-top:18px"><div><h2>DETECTED PATTERNS</h2><div class="sub">Pola terakhir dan konteks pembacaannya</div></div></div>
+ <div class="pattern-grid" id="patternResults"><div class="pattern-card"><h3>Belum dianalisis</h3><p>Load symbol untuk membaca pola candle.</p></div></div>
+ <div class="section-note" id="patternNote">DETECTED bukan jaminan reversal. Konfirmasi membutuhkan candle setelah pola.</div>
+ <div class="panelhead" style="margin-top:20px"><div><h2>TECHNICAL INDICATORS</h2><div class="sub">Nilai indikator terakhir dihitung terpisah dari mesin CYT</div></div></div>
+ <div class="indicator-grid" id="indicatorResults"><div class="indicator-card"><h3>Waiting for data</h3></div></div>
+ <div class="section-note">ATR mengukur volatilitas, ADX kekuatan tren, MFI aliran uang, dan RSI momentum. Tidak satu pun berdiri sendiri sebagai sinyal transaksi.</div>
+</section>
+
 <div class="foot">CYT scores are formula outputs, not calibrated 3-day forecasts or guaranteed trading probabilities. Data: Binance public futures market.</div>
 </div>
 <script>
@@ -78,6 +102,7 @@ function paint(data){
  $("reasons").innerHTML=(a.reasons||[]).map(x=>"<li>"+escapeHtml(x)+"</li>").join("")||"<li>No explanation returned.</li>";
  const context=[["Organic demand growth",pct(f.gOrganic)],["Demand acceleration",pct(f.acceleration)],["Buy-side cash conversion",pct(f.cashConversion)],["Flow stability",fmt(f.flowStability,3)],["Price vs VWAP-20",pct(f.closeVsVwap20)],["Relative volume",fmt(f.rvol,2)+"×"],["Abnormal events · 30d",a.risk.abnormalEvents30d]];
  $("context").innerHTML=context.map(([k,val])=>'<div class="kv"><span>'+k+'</span><b>'+val+'</b></div>').join("");
+ paintCandleIntelligence(data.candleIntelligence);
  const labels=series.map(x=>dateLabel(x.date));
  draw("priceChart","line",{labels,datasets:[
  {label:"Close",data:series.map(x=>x.close),borderColor:"#55d6e8",backgroundColor:"rgba(85,214,232,.10)",borderWidth:2,pointRadius:0,tension:.18,fill:true},
@@ -99,6 +124,54 @@ function paint(data){
  {label:"P_BAD × 100",data:series.map(x=>x.P_BAD*100),borderColor:"#e9bd68",borderWidth:1.5,pointRadius:0,tension:.2}
  ]},{scales:{...common.scales,y:{...common.scales.y,min:0,max:100}}});
 }
+
+function candleNum(v,d=2){return v==null||!Number.isFinite(Number(v))?"--":Number(v).toFixed(d)}
+function paintCandleIntelligence(ci){
+ if(!ci||!ci.ok)return;window.__lastCandleIntel=ci;
+ const snap=ci.latestCandle||{},c=snap.candle||{},patterns=snap.patterns||[],ind=ci.indicators||{};
+ $("candleState").textContent=patterns.length?patterns.length+" PATTERN(S)":"NO PATTERN";
+ $("lastCandleType").textContent=c.direction||"--";
+ $("bodyRatio").textContent=candleNum(c.bodyRatio*100,1)+"%";
+ $("lowerWick").textContent=candleNum(c.lowerWickRatio*100,1)+"%";
+ $("clv").textContent=candleNum(c.clv,2);
+ $("candleChartLabel").textContent=(ci.dataQuality?.closedCandlesUsed||0)+" closed candles";
+ $("patternResults").innerHTML=patterns.length?patterns.map(p=>'<article class="pattern-card"><div class="pattern-status">'+escapeHtml(p.status)+'</div><h3>'+escapeHtml(p.name)+' · '+escapeHtml(p.bias)+'</h3><p>'+escapeHtml(p.description)+'</p><p><b>Konfirmasi:</b> '+escapeHtml(p.confirmation)+'</p></article>').join(""):'<article class="pattern-card"><div class="pattern-status">NO PATTERN</div><h3>Tidak ada pola dominan</h3><p>Candle terakhir belum memenuhi definisi pola yang dipasang. Ini kondisi normal, bukan error.</p></article>';
+ $("patternNote").textContent=snap.patternStateNote||"Pola dihitung dari candle yang sudah close.";
+ const entries=[
+ ["Ichimoku Cloud",ind.ichimoku?.cloudPosition||"--","Tenkan "+candleNum(ind.ichimoku?.tenkan,6)+" · Kijun "+candleNum(ind.ichimoku?.kijun,6),ind.ichimoku?.tenkanKijun||""],
+ ["ATR 14",candleNum(ind.atr14?.value,6),candleNum(ind.atr14?.percentOfClose,2)+"% dari close","Volatilitas, bukan arah"],
+ ["MFI 14",candleNum(ind.mfi14,2),"Skala 0–100","Money flow"],
+ ["ADX 14",candleNum(ind.adx14?.value,2),"DI+ "+candleNum(ind.adx14?.plusDI,2)+" · DI- "+candleNum(ind.adx14?.minusDI,2),"Kekuatan tren"],
+ ["OBV",candleNum(ind.obv,2),"On-balance volume","Arah akumulasi volume"],
+ ["CMF 20",candleNum(ind.cmf20,3),"Rentang umumnya -1 hingga +1","Tekanan akumulasi/distribusi"],
+ ["RSI 14",candleNum(ind.rsi14,2),"Skala 0–100","Momentum relatif"],
+ ["MACD",candleNum(ind.macd?.line,6),"Signal "+candleNum(ind.macd?.signal,6)+" · Hist "+candleNum(ind.macd?.histogram,6),"Momentum tren"],
+ ["Bollinger 20",candleNum(ind.bollinger20?.middle,6),"Upper "+candleNum(ind.bollinger20?.upper,6)+" · Lower "+candleNum(ind.bollinger20?.lower,6),"Rentang volatilitas"],
+ ["Williams %R",candleNum(ind.williamsR14,2),"Skala -100 hingga 0","Posisi close dalam rentang"],
+ ["EMA 20",candleNum(ind.ema20,6),"Exponential moving average","Tren pendek-menengah"],
+ ["EMA 50",candleNum(ind.ema50,6),"Exponential moving average","Tren menengah"]
+ ];
+ $("indicatorResults").innerHTML=entries.map(x=>'<article class="indicator-card"><h3>'+escapeHtml(x[0])+'</h3><div class="indicator-value">'+escapeHtml(x[1])+'</div><div class="indicator-meta">'+escapeHtml(x[2])+'</div><p>'+escapeHtml(x[3])+'</p></article>').join("");
+ drawOhlcChart(ci.chart||[]);
+}
+function drawOhlcChart(rows){
+ const canvas=$("candleChart");if(!canvas||!rows.length)return;
+ const rect=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+ canvas.width=Math.max(1,Math.floor(rect.width*dpr));canvas.height=Math.max(1,Math.floor(rect.height*dpr));
+ const ctx=canvas.getContext("2d");ctx.scale(dpr,dpr);
+ const w=rect.width,h=rect.height,left=58,right=12,top=12,bottom=24,pw=w-left-right,ph=h-top-bottom;
+ const vals=rows.flatMap(x=>[x.high,x.low,x.bbUpper,x.bbLower]).filter(Number.isFinite);
+ let min=Math.min(...vals),max=Math.max(...vals);if(!(max>min)){min*=.99;max*=1.01}
+ const y=v=>top+(max-v)/(max-min)*ph,step=pw/rows.length;
+ ctx.clearRect(0,0,w,h);ctx.font="10px system-ui";ctx.strokeStyle="rgba(110,140,170,.18)";ctx.fillStyle="#8da2ba";
+ for(let k=0;k<=4;k++){const yy=top+ph*k/4;ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(w-right,yy);ctx.stroke();ctx.fillText((max-(max-min)*k/4).toPrecision(5),4,yy+3)}
+ const line=(key,color,dash=[])=>{ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=1.3;ctx.setLineDash(dash);let started=false;rows.forEach((r,i)=>{if(!Number.isFinite(r[key]))return;const xx=left+step*(i+.5),yy=y(r[key]);if(!started){ctx.moveTo(xx,yy);started=true}else ctx.lineTo(xx,yy)});ctx.stroke();ctx.setLineDash([])};
+ rows.forEach((r,i)=>{const x=left+step*(i+.5),up=r.close>=r.open;ctx.strokeStyle=up?"#39d99a":"#ff7185";ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=Math.max(1,Math.min(2,step*.28));ctx.beginPath();ctx.moveTo(x,y(r.high));ctx.lineTo(x,y(r.low));ctx.stroke();const yy=Math.min(y(r.open),y(r.close)),bh=Math.max(1,Math.abs(y(r.open)-y(r.close)));ctx.fillRect(x-Math.max(1,step*.28),yy,Math.max(2,step*.56),bh)});
+ line("tenkan","#55d6e8");line("kijun","#e9bd68");line("bbUpper","#9c8cff",[4,3]);line("bbLower","#9c8cff",[4,3]);
+ ctx.fillStyle="#8da2ba";ctx.fillText("90 candle terakhir",left,h-5);
+}
+window.addEventListener("resize",()=>{if(window.__lastCandleIntel)drawOhlcChart(window.__lastCandleIntel.chart||[])});
+
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function load(){
  const symbol=$("symbol").value.trim().toUpperCase();if(!/^[A-Z0-9]{3,30}$/.test(symbol)){$("status").textContent="Invalid symbol";return}
@@ -131,11 +204,14 @@ load();
    document.getElementById("watchTableCount").textContent=watchlist.length+" COINS";
    const rowHtml=(items,kind,emptyText)=>items.length?items.map(x=>{
      const reasons=Array.isArray(x.reasons)&&x.reasons.length?x.reasons.join(" · "):(kind==="LONG"?"Seluruh kriteria verdict LONG terpenuhi.":"Belum memenuhi kriteria verdict LONG.");
-     return '<tr style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800">'+esc(x.symbol)+'</td><td><span class="verdict '+kind+'">'+kind+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td><td style="min-width:240px;max-width:420px;white-space:normal;color:var(--muted)">'+esc(reasons)+'</td></tr>';
+     return '<tr class="review-click-row" data-review-symbol="'+esc(x.symbol)+'" title="Klik untuk membuka Review" style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800">'+esc(x.symbol)+'</td><td><span class="verdict '+kind+'">'+kind+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td><td style="min-width:240px;max-width:420px;white-space:normal;color:var(--muted)">'+esc(reasons)+'</td></tr>';
    }).join(""):'<tr><td colspan="8" class="sub" style="padding:14px">'+emptyText+'</td></tr>';
    document.getElementById("qualifiedRows").innerHTML=rowHtml(qualified,"LONG","Belum ada koin QUALIFIED pada hasil pemindaian ini.");
    document.getElementById("watchRows").innerHTML=rowHtml(watchlist,"WATCH","Belum ada koin WATCH pada hasil pemindaian ini.");
  }
+ document.getElementById("qualifiedRows").addEventListener("click",openReviewRow);
+ document.getElementById("watchRows").addEventListener("click",openReviewRow);
+ function openReviewRow(event){const row=event.target.closest("[data-review-symbol]");if(!row)return;document.getElementById("symbol").value=row.dataset.reviewSymbol;document.getElementById("load").click();document.getElementById("candlePanel").scrollIntoView({behavior:"smooth",block:"start"});}
  btn.addEventListener("click",async()=>{
   if(running)return;
   running=true;btn.disabled=true;btn.textContent="Scanning…";
