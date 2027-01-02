@@ -27,9 +27,21 @@ Untuk endpoint market-data yang dipakai saat ini, Binance mengizinkan akses publ
 Sumber data SWMP:
 - **Spot:** exchangeInfo, hourly klines, 24h ticker, taker buy/sell, order book depth.
 - **USD-M Futures:** exchangeInfo, 1D historical klines, 1H flow klines, 24h ticker, taker buy/sell, open interest history, funding rate, order book depth.
-- **Circulating supply / total supply:** tidak disediakan oleh Binance market-data API. Nilainya ditandai `UNAVAILABLE`; SWMP tidak menghitung Maximum Pump tanpa circulating supply yang valid dan pasangan Spot aktif.
+- **Circulating supply / total supply:** tidak disediakan oleh Binance market-data API. Nilainya ditandai `UNAVAILABLE`; supply menjadi bobot tambahan bila tersedia, bukan syarat mutlak untuk Maximum Pump.
 
 Tidak ada API secret, API key, atau kredensial yang boleh ditulis ke source code atau commit repository.
+
+## SWMP Maximum Pump Capacity
+
+Maximum Pump adalah estimasi kapasitas kenaikan harga yang didukung tekanan transaksi Spot pada koin yang dianalisis, bukan target trading. Model menggabungkan:
+- Net taker buy Spot 24 jam terakhir dari candle tertutup.
+- Kalibrasi respons harga khusus koin: persentil ke-75 dari rasio positive daily log-return terhadap Spot taker imbalance selama histori 30 hari.
+- Ask-side Spot order-book depth sampai rentang 5% sebagai pengali hambatan likuiditas.
+- Circulating supply sebagai metrik pembobot tambahan bila tersedia. Supply yang hilang/tidak valid tidak mematikan estimasi.
+- Futures flow, OI, dan funding tetap dilaporkan terpisah dan tidak dihitung sebagai akumulasi Spot.
+
+Jika histori respons positif belum mencapai 8 sampel, Spot flow tidak tersedia, atau Spot ask depth tidak tersedia, model mengembalikan status data/kualifikasi yang sesuai, bukan angka buatan. Tidak ada hard cap persentase. Hasil adalah estimasi riset berdasarkan snapshot saat ini, bukan jaminan harga.
+
 
 ## Rumus utama (CYT v1, `Backend/cyt_engine/screening.py`)
 
