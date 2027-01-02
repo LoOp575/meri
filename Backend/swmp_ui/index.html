@@ -31,7 +31,7 @@ const row=(k,v)=>'<div class="row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div
 const WINDOW=300, INTERVAL=100, HORIZON=86400000, MIN_CAL=10, EPS=1e-12;
 let ws=null, sampleTimer=null, pingTimer=null, reconnectTimer=null, reconnectDelay=1000, running=false, bookReady=false;
 let bids=new Map(), asks=new Map(), buyVol=0, sellVol=0, prevBid=null, prevAsk=null, prevMid=null, prevO=null, prevP=null;
-let stressHistory=[], commHistory=[], lastMetrics=null, tickCount=0, eventItems=[], verifyQueue=[], lastSignalAt={bull:0,bear:0}, calibration={pending:[],completed:[]}, lastPersist=0;
+let stressHistory=[], commHistory=[], lastMetrics=null, tickCount=0, eventItems=[], verifyQueue=[], lastSignalAt={bull:0,bear:0}, calibration={pending:[],completed:[]}, lastPersist=0, lastFeedAt=0;
 let symbol="BTCUSDT", lastSignal="WARMING UP";
 function storageKey(){return "meri.swmp.stress.v2."+symbol}
 function loadCalibration(){try{const v=JSON.parse(localStorage.getItem(storageKey())||"{}");calibration={pending:Array.isArray(v.pending)?v.pending:[],completed:Array.isArray(v.completed)?v.completed:[]}}catch(e){calibration={pending:[],completed:[]}}}
@@ -41,7 +41,7 @@ function meanStd(values){if(!values.length)return {mean:0,std:0};const mean=valu
 function zscore(current,history){if(history.length<WINDOW)return null;const s=meanStd(history);return s.std<=EPS?0:(current-s.mean)/(s.std+EPS)}
 function updateBook(side,rows,snapshot){const map=side==="bid"?bids:asks;if(snapshot)map.clear();for(const [p,q] of rows||[]){const price=Number(p),qty=Number(q);if(!(price>0)||!Number.isFinite(qty))continue;if(qty===0)map.delete(price);else map.set(price,qty)}}
 function topLevels(map,side){return [...map.entries()].sort((a,b)=>side==="bid"?b[0]-a[0]:a[0]-b[0]).slice(0,3)}
-function applyMessage(m){if(m.topic&&m.topic.startsWith("orderbook.50.")){const d=m.data||{};if(m.type==="snapshot"){updateBook("bid",d.b,true);updateBook("ask",d.a,true);bookReady=true}else if(m.type==="delta"&&bookReady){updateBook("bid",d.b,false);updateBook("ask",d.a,false)}return}
+function applyMessage(m){if(m.topic)lastFeedAt=Date.now();if(m.topic&&m.topic.startsWith("orderbook.50.")){const d=m.data||{};if(m.type==="snapshot"){updateBook("bid",d.b,true);updateBook("ask",d.a,true);prevBid=prevAsk=prevMid=prevO=prevP=null;bookReady=true}else if(m.type==="delta"&&bookReady){updateBook("bid",d.b,false);updateBook("ask",d.a,false)}return}
 if(m.topic&&m.topic.startsWith("publicTrade.")){for(const t of m.data||[]){const v=Number(t.v);if(!(v>0))continue;if(t.S==="Buy")buyVol+=v;else if(t.S==="Sell")sellVol+=v}return}
 if(m.op==="subscribe"&&m.success===false)log("SUBSCRIBE FAILED: "+(m.ret_msg||"unknown"));
 }
@@ -49,9 +49,9 @@ function connect(){if(!running)return;clearTimeout(reconnectTimer);$("wsState").
 socket.onopen=()=>{reconnectDelay=1000;$("wsState").textContent="CONNECTED";$("status").textContent="Bybit public stream connected · "+symbol;socket.send(JSON.stringify({op:"subscribe",args:["orderbook.50."+symbol,"publicTrade."+symbol]}));clearInterval(pingTimer);pingTimer=setInterval(()=>{if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({op:"ping"}))},20000);log("WEBSOCKET CONNECTED "+symbol)};
 socket.onmessage=e=>{try{applyMessage(JSON.parse(e.data))}catch(err){log("MESSAGE ERROR: "+err.message)}};
 socket.onerror=()=>{$("status").textContent="WebSocket error. Memeriksa koneksi ulang…"};
-socket.onclose=()=>{clearInterval(pingTimer);$("wsState").textContent="RECONNECTING";if(running){reconnectTimer=setTimeout(connect,reconnectDelay);reconnectDelay=Math.min(reconnectDelay*2,30000)}};
+socket.onclose=()=>{clearInterval(pingTimer);bookReady=false;prevBid=prevAsk=prevMid=prevO=prevP=null;$("wsState").textContent="RECONNECTING";if(running){reconnectTimer=setTimeout(connect,reconnectDelay);reconnectDelay=Math.min(reconnectDelay*2,30000)}};
 }
-function signalSample(){if(!bookReady)return;const bidTop=topLevels(bids,"bid"),askTop=topLevels(asks,"ask");if(!bidTop.length||!askTop.length)return;const bid=bidTop.reduce((s,x)=>s+x[1],0),ask=askTop.reduce((s,x)=>s+x[1],0),bestBid=bidTop[0][0],bestAsk=askTop[0][0],mid=(bestBid+bestAsk)/2;if(!(mid>0)||!(bid+ask>0))return;
+function signalSample(){if(!bookReady||!ws||ws.readyState!==WebSocket.OPEN)return;const bidTop=topLevels(bids,"bid"),askTop=topLevels(asks,"ask");if(!bidTop.length||!askTop.length)return;const bid=bidTop.reduce((s,x)=>s+x[1],0),ask=askTop.reduce((s,x)=>s+x[1],0),bestBid=bidTop[0][0],bestAsk=askTop[0][0],mid=(bestBid+bestAsk)/2;if(!(mid>0)||!(bid+ask>0))return;
 const mb=buyVol,ms=sellVol;buyVol=0;sellVol=0;const pBid=prevBid??bid,pAsk=prevAsk??ask,pMid=prevMid??mid;
 const cancelBid=Math.max(0,pBid-bid-ms),cancelAsk=Math.max(0,pAsk-ask-mb);
 const sigmaXX=(mb+Math.max(0,bid-pBid))/(ask+EPS),sigmaYY=(ms+Math.max(0,ask-pAsk))/(bid+EPS),tauXY=(cancelAsk-cancelBid)/(bid+ask+EPS);
@@ -67,12 +67,12 @@ if(side){recordSignal(side,record);lastSignal=side==="bull"?"BULLISH":"BEARISH"}
 if(tickCount%2===0)renderLive(record);
 }
 function recordSignal(side,r){const now=r.time,prior=lastSignalAt[side]||0;if(now-prior<900000)return;lastSignalAt[side]=now;
-calibration.pending.push({side,entry:r.mid,maxPrice:r.mid,minPrice:r.mid,startedAt:now,expiresAt:now+HORIZON,zStress:r.zStress,zComm:r.zComm});calibration.pending=calibration.pending.slice(-120);saveCalibration(true);
+calibration.pending.push({side,entry:r.mid,maxPrice:r.mid,minPrice:r.mid,startedAt:now,lastSeenAt:now,coverageMs:0,coverageOk:true,expiresAt:now+HORIZON,zStress:r.zStress,zComm:r.zComm});calibration.pending=calibration.pending.slice(-120);saveCalibration(true);
 verifyQueue.push({side,entry:r.mid,at:now,verifyAt:now+5000});log(side.toUpperCase()+" SIGNAL · Z-STRESS "+r.zStress.toFixed(2)+" · ENTRY "+fmt(r.mid,10));}
-function updateCalibration(mid,now){let changed=false;for(const s of calibration.pending){s.maxPrice=Math.max(s.maxPrice,mid);s.minPrice=Math.min(s.minPrice,mid)}
-const keep=[];for(const s of calibration.pending){if(now>=s.expiresAt){const move=s.side==="bull"?(s.maxPrice/s.entry-1)*100:(s.entry-s.minPrice)/s.entry*100;calibration.completed.push({side:s.side,move,entry:s.entry,startedAt:s.startedAt,completedAt:now});changed=true}else keep.push(s)}
+function updateCalibration(mid,now){let changed=false;for(const s of calibration.pending){const gap=now-(s.lastSeenAt||s.startedAt);if(gap<=1000)s.coverageMs=Math.min(HORIZON,(s.coverageMs||0)+Math.max(0,gap));else s.coverageOk=false;s.lastSeenAt=now;s.maxPrice=Math.max(s.maxPrice,mid);s.minPrice=Math.min(s.minPrice,mid)}
+const keep=[];for(const s of calibration.pending){if(now>=s.expiresAt){const coverage=(s.coverageMs||0)/HORIZON;if(s.coverageOk&&coverage>=0.95){const move=s.side==="bull"?(s.maxPrice/s.entry-1)*100:(s.entry-s.minPrice)/s.entry*100;calibration.completed.push({side:s.side,move,entry:s.entry,startedAt:s.startedAt,completedAt:now,coverage})}else{log("CALIBRATION SAMPLE DISCARDED · stream coverage "+(coverage*100).toFixed(1)+"%")}changed=true}else keep.push(s)}
 calibration.pending=keep;calibration.completed=calibration.completed.slice(-500);if(changed)saveCalibration(true);else saveCalibration(false)}
-function verifyEvents(mid,now){const keep=[];for(const e of verifyQueue){if(now>=e.verifyAt){const change=(mid/e.entry-1)*100;const correct=e.side==="bull"?change>0:change<0;log("T+5 "+e.side.toUpperCase()+" · "+(change>=0?"+":"")+change.toFixed(3)+"% · "+(correct?"DIRECTION OK":"DIRECTION MISS"));$("verifyRows").innerHTML=row("Last signal",e.side.toUpperCase())+row("Entry",fmt(e.entry,10))+row("Price T+5",fmt(mid,10))+row("Return T+5",(change>=0?"+":"")+change.toFixed(4)+"%")+row("Direction check",correct?"CORRECT":"NOT CONFIRMED")}else keep.push(e)}verifyQueue=keep}
+function verifyEvents(mid,now){const keep=[];for(const e of verifyQueue){if(now>=e.verifyAt){const late=now-e.verifyAt;if(late>2000){log("T+5 "+e.side.toUpperCase()+" · VERIFICATION WINDOW MISSED");$("verifyRows").innerHTML=row("Last signal",e.side.toUpperCase())+row("Verification","MISSED · stream/browser gap")}else{const change=(mid/e.entry-1)*100;const correct=e.side==="bull"?change>0:change<0;log("T+5 "+e.side.toUpperCase()+" · "+(change>=0?"+":"")+change.toFixed(3)+"% · "+(correct?"DIRECTION OK":"DIRECTION MISS"));$("verifyRows").innerHTML=row("Last signal",e.side.toUpperCase())+row("Entry",fmt(e.entry,10))+row("Price T+5",fmt(mid,10))+row("Return T+5",(change>=0?"+":"")+change.toFixed(4)+"%")+row("Direction check",correct?"CORRECT":"NOT CONFIRMED")}}else keep.push(e)}verifyQueue=keep}
 function median(a){if(!a.length)return null;const x=[...a].sort((p,q)=>p-q),m=Math.floor(x.length/2);return x.length%2?x[m]:(x[m-1]+x[m])/2}
 function calibrationEstimate(side){const rows=calibration.completed.filter(x=>x.side===side&&Number.isFinite(x.move));if(rows.length<MIN_CAL)return {count:rows.length,ready:false,value:null};return {count:rows.length,ready:true,value:Math.max(0,median(rows.map(x=>x.move)))}}
 function renderLive(r){const ready=r.zStress!==null;const anomaly=ready&&r.zComm!==null&&r.zComm>2.5;let side=r.zStress>3?"bull":r.zStress< -3?"bear":null;let label=side==="bull"?"BULLISH PRESSURE":side==="bear"?"BEARISH PRESSURE":anomaly?"MICROSTRUCTURE ANOMALY":ready?"NEUTRAL":"WARMING UP";let tone=side==="bull"?"green":side==="bear"?"red":anomaly?"yellow":"cyan";
