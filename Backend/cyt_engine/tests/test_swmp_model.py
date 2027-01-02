@@ -60,10 +60,25 @@ def test_futures_only_does_not_claim_spot_accumulation():
     result = calculate_maximum_pump(
         price=1.0,
         circulating_now=1000,
-        circulating_90d_ago=950,
         spot_klines=[],
         futures_klines=futures,
         now_ms=now,
     )
     assert result["status"] == "DATA_INSUFFICIENT"
     assert "spot" in result["reason"].lower()
+
+
+
+def test_latest_closed_daily_candle_is_not_rejected_after_36_hours():
+    now = 25 * DAY
+    # Previous UTC daily candle opened 40 hours ago but closed before now.
+    spot = [_row(now - 40 * 60 * 60 * 1000, base=1000, buy=900)]
+    result = calculate_maximum_pump(
+        price=1.0,
+        circulating_now=1000,
+        spot_klines=spot,
+        futures_klines=[],
+        now_ms=now,
+    )
+    assert result["status"] == "CALCULATED"
+    assert result["spotNetBuyBase"] == 800.0
