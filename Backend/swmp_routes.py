@@ -18,13 +18,11 @@ import httpx
 from flask import Blueprint, jsonify, request, send_from_directory
 
 try:  # package import
-    from .swmp_model import calculate_maximum_pump
     from . import binance_client
     from .swmp_data_center import build_coin_data
 except ImportError:  # top-level entrypoint (Backend/ sebagai cwd, Vercel)
     import binance_client
     from swmp_data_center import build_coin_data
-    from swmp_model import calculate_maximum_pump
 
 swmp_bp = Blueprint("swmp", __name__)
 SYMBOL_RE = re.compile(r"^[A-Z0-9]{3,30}$")
@@ -325,28 +323,10 @@ def analyze(
     if supply_now and total_supply and supply_now > total_supply:
         supply_validation = "INVALID_CIRCULATING_EXCEEDS_TOTAL"
         supply_warning = "Circulating supply melebihi total supply; estimasi pump dinonaktifkan."
-    pump = calculate_maximum_pump(
-        price=mid,
-        circulating_now=supply_now if supply_validation == "VALID" else None,
-        spot_klines=spot_raw,
-        futures_klines=futures_24h,
-        now_ms=now_ms,
-    )
-    if supply_validation != "VALID":
-        pump = {**pump, "status": "DATA_INSUFFICIENT", "reason": supply_warning}
     market_cap = mid * supply_now if supply_now else None
     swv = base_30 / supply_now * 100 if supply_now else None
     supply_net_pressure = net_base / supply_now * 100 if supply_now else None
     sanp = net_quote / market_cap * 100 if market_cap and market_cap > 0 else None
-    target_rows = []
-    for target in (0.19, 0.30, 0.50):
-        target_rows.append({
-            "targetPct": target * 100,
-            "targetPrice": mid * (1 + target),
-            "marketCapIncreaseUsdt": market_cap * target if market_cap else None,
-            "targetMarketCapUsdt": market_cap * (1 + target) if market_cap else None,
-            "note": "Market-cap delta, bukan modal masuk yang dibutuhkan.",
-        })
 
     return {
         "ok": True, "symbol": symbol, "source": "Binance Spot + USD-M Futures",
@@ -408,16 +388,13 @@ def analyze(
             "bestAsk": _safe_float(asks[0][0]) if asks else None,
             "warning": "Snapshot order book dapat berubah cepat; kedalaman hanya sampai rentang yang tersedia."
         },
-        "pumpEstimate": pump,
-        "scenarios": target_rows,
         "warnings": warnings,
-        "model": {
-            "status": "RESEARCH_ONLY",
-            "upsideProbability": None,
-            "sustainabilityProbability": None,
-            "reason": "Belum ada dataset hasil historis berlabel untuk kalibrasi probabilitas. Model tidak mengarang persentase peluang.",
-            "interpretation": "Net taker flow, suplai, OI, funding, dan kedalaman ditampilkan sebagai bukti terpisah. Market-cap increase bukan kebutuhan dana aktual.",
-            "scanner": "TIDAK ADA — SWMP adalah analisis manual satu koin. Gunakan /api/cyt/ui untuk scanner otomatis."
+        "marketStressEngine": {
+            "name": "SWMP Market Stress & Anomaly Detector",
+            "stream": "Bybit V5 public WebSocket (browser-side)",
+            "samplingMs": 100, "depthLevels": 3, "rollingWindow": 300,
+            "horizonHours": 24, "legacyMaximumPumpFormula": "REMOVED",
+            "note": "Live stress, commutator, rolling Z-score, and 24H calibration run in the browser. Coin Data Center remains informational."
         }
     }
 
