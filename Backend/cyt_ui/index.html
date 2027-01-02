@@ -83,7 +83,7 @@
  <article class="panel"><div class="panelhead"><div><h2>DEMAND OSCILLATOR</h2><div class="sub">S_DR and P_acc scaled to 0–100</div></div></div><div class="chartbox small"><canvas id="oscChart"></canvas></div></article>
  <article class="panel"><div class="panelhead"><div><h2>VOLUME & BUY PRESSURE</h2><div class="sub">Daily quote volume · taker-buy base share</div></div></div><div class="chartbox small"><canvas id="volumeChart"></canvas></div></article>
 </section>
-<section class="panel"><div class="panelhead"><div><h2>CYT FACTOR HISTORY</h2><div class="sub">Rolling 90-candle calculations · no future data in each point</div></div></div><div class="chartbox"><canvas id="factorChart"></canvas></div></section>
+<section class="panel"><div class="panelhead"><div><h2>CYT FACTOR HISTORY</h2><div class="sub">90 closed-candle history + weighted provisional point · original CYT formulas</div></div><span class="sub" id="factorPreviewStatus">LIVE PREVIEW · waiting data</span></div><div class="chartbox"><canvas id="factorChart"></canvas></div></section>
 <section class="details">
  <article class="panel"><div class="panelhead"><h2>MODEL INTERPRETATION</h2><span class="verdict" id="verdict">WAITING</span></div><ul class="list" id="reasons"><li>Load a futures symbol to begin analysis.</li></ul></article>
  <article class="panel"><div class="panelhead"><h2>MARKET CONTEXT</h2><span class="sub" id="bars">--</span></div><div id="context"><div class="kv"><span>Organic demand growth</span><b>--</b></div></div></article>
@@ -140,12 +140,24 @@ function paint(data){
  {label:"Quote volume",data:series.map(x=>x.quoteVolume),backgroundColor:"rgba(75,131,177,.58)",yAxisID:"y"},
  {type:"line",label:"Taker buy share",data:series.map(x=>x.buyPressureRatio==null?null:x.buyPressureRatio*100),borderColor:"#39d99a",borderWidth:2,pointRadius:0,yAxisID:"y1",tension:.2}
  ]},{scales:{x:common.scales.x,y:{...common.scales.y,position:"left",ticks:{color:"#8095ab",callback:v=>Number(v).toLocaleString("en-US",{notation:"compact"})}},y1:{position:"right",min:0,max:100,grid:{drawOnChartArea:false},ticks:{color:"#39d99a",callback:v=>v+"%"}}}});
+ const factorKeys=["Q_DR","S_DR","P_acc","S_FILE","P_BAD"];
+ const factorData=[
+  series.map(x=>x.Q_DR),
+  series.map(x=>x.S_DR),
+  series.map(x=>x.P_acc*100),
+  series.map(x=>x.S_FILE),
+  series.map(x=>x.P_BAD*100)
+ ];
  draw("factorChart","line",{labels,datasets:[
- {label:"Q_DR",data:series.map(x=>x.Q_DR),borderColor:"#55d6e8",borderWidth:1.8,pointRadius:0,tension:.2},
- {label:"S_DR",data:series.map(x=>x.S_DR),borderColor:"#9c8cff",borderWidth:1.8,pointRadius:0,tension:.2},
- {label:"S_FILE",data:series.map(x=>x.S_FILE),borderColor:"#ff7185",borderWidth:1.5,pointRadius:0,tension:.2},
- {label:"P_BAD × 100",data:series.map(x=>x.P_BAD*100),borderColor:"#e9bd68",borderWidth:1.5,pointRadius:0,tension:.2}
+ {label:"Q_DR",data:factorData[0],borderColor:"#55d6e8",borderWidth:1.8,pointRadius:0,tension:.2},
+ {label:"S_DR",data:factorData[1],borderColor:"#9c8cff",borderWidth:1.8,pointRadius:0,tension:.2},
+ {label:"P_acc × 100",data:factorData[2],borderColor:"#39d99a",borderWidth:1.8,pointRadius:0,tension:.2},
+ {label:"S_FILE",data:factorData[3],borderColor:"#ff7185",borderWidth:1.5,pointRadius:0,tension:.2},
+ {label:"P_BAD × 100",data:factorData[4],borderColor:"#e9bd68",borderWidth:1.5,pointRadius:0,tension:.2}
  ]},{scales:{...common.scales,y:{...common.scales.y,min:0,max:100}}});
+ charts.factorChart.$closedLabels=labels.slice();
+ charts.factorChart.$closedData=factorData.map(values=>values.slice());
+ charts.factorChart.$factorKeys=factorKeys;
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
@@ -172,12 +184,36 @@ function paintLive(raw){
  $("liveVolumePace").textContent=fmt(raw.volumePace,2)+"×";
  $("liveUpdated").textContent="Update "+new Date(raw.asOf).toLocaleTimeString("id-ID")+" · smoothing tampilan α=0.25 · raw pressure "+fmt(raw.livePressure,1)+"/100";
 }
+async function refreshFactorPreview(symbol){
+ try{
+  const response=await fetch("/api/cyt/factor-live/"+encodeURIComponent(symbol),{headers:{Accept:"application/json"},cache:"no-store"});
+  const body=await response.json();
+  if(!response.ok||!body.ok)throw new Error(body.error||"Factor preview unavailable");
+  const chart=charts.factorChart;
+  if(!chart||!chart.$closedLabels||!chart.$closedData)return;
+  const progress=Math.round(Number(body.elapsedFraction||0)*100);
+  chart.data.labels=[...chart.$closedLabels,"LIVE "+progress+"%"];
+  chart.data.datasets.forEach((dataset,index)=>{
+   const key=chart.$factorKeys[index];
+   const value=Number(body.factors?.[key]);
+   dataset.data=[...chart.$closedData[index],Number.isFinite(value)?value:null];
+   dataset.pointRadius=dataset.data.map((_,i)=>i===dataset.data.length-1?4:0);
+   dataset.pointHoverRadius=dataset.data.map((_,i)=>i===dataset.data.length-1?6:2);
+  });
+  chart.update("none");
+  $("factorPreviewStatus").textContent=body.mode+" · current "+pct(body.currentWeight,0)+" · previous "+pct(body.previousWeight,0);
+ }catch(error){
+  const status=$("factorPreviewStatus");
+  if(status)status.textContent="LIVE PREVIEW UNAVAILABLE · "+error.message;
+ }
+}
 async function refreshLive(symbol){
  try{
   const response=await fetch("/api/cyt/live/"+encodeURIComponent(symbol),{headers:{Accept:"application/json"},cache:"no-store"});
   const body=await response.json();
   if(!response.ok||!body.ok)throw new Error(body.error||"Live data unavailable");
   paintLive(body);
+  refreshFactorPreview(symbol);
  }catch(error){
   $("liveMode").textContent="DATA ERROR";
   $("liveMode").className="verdict AVOID";
