@@ -22,8 +22,16 @@ def _parts(row: Sequence[Any] | None) -> dict[str,float]:
             "netBuyQuote":buy_quote-sell_quote}
 
 def _latest_daily(rows: Sequence[Sequence[Any]] | None, now_ms: int):
-    valid=[r for r in (rows or []) if len(r)>10 and now_ms-36*3600000<=int(_f(r[0]))<=now_ms+60000]
-    return max(valid,key=lambda r:int(_f(r[0]))) if valid else None
+    # Binance kline index 6 is close time. A valid last-closed daily candle
+    # can have an open timestamp older than 36h depending on local time.
+    valid = []
+    for row in rows or []:
+        if len(row) <= 10:
+            continue
+        close_time = int(_f(row[6]))
+        if 0 < close_time < now_ms:
+            valid.append(row)
+    return max(valid, key=lambda row: int(_f(row[6]))) if valid else None
 
 def calculate_maximum_pump(*, price: float, circulating_now: float | None,
     spot_klines: Sequence[Sequence[Any]] | None, futures_klines: Sequence[Sequence[Any]] | None,
