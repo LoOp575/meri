@@ -1,10 +1,11 @@
-"""Supply-weighted SWMP 24-hour pressure snapshot; circulating supply is current-only."""
+"""Per-coin SWMP pump-capacity model using Spot flow, historical response and ask liquidity."""
 from __future__ import annotations
 
 import math
 from typing import Any, Sequence
 
 WINDOW_MS = 24 * 60 * 60 * 1000
+MIN_CALIBRATION_SAMPLES = 8
 
 
 def _f(value: Any) -> float:
@@ -48,12 +49,52 @@ def _window_parts(rows: Sequence[Sequence[Any]] | None, now_ms: int) -> dict[str
     return totals
 
 
+def _daily_response_calibration(rows: Sequence[Sequence[Any]] | None) -> dict[str, Any]:
+    """Estimate a coin-specific upper-quartile positive price response per unit Spot imbalance."""
+    responses: list[float] = []
+    valid = sorted(
+        (row for row in (rows or []) if len(row) >= 11),
+        key=lambda row: int(_f(row[6])),
+    )
+    for previous, current in zip(valid, valid[1:]):
+        previous_close = _f(previous[4])
+        close = _f(current[4])
+        quote = max(0.0, _f(current[7]))
+        buy_quote = min(quote, max(0.0, _f(current[10])))
+        if previous_close <= 0 or close <= 0 or quote <= 0:
+            continue
+        imbalance = (2.0 * buy_quote - quote) / quote
+        log_return = math.log(close / previous_close)
+        if imbalance > 0 and log_return > 0:
+            responses.append(log_return / imbalance)
+    responses.sort()
+    if len(responses) < MIN_CALIBRATION_SAMPLES:
+        return {"valid": False, "samples": len(responses), "responseBeta": None}
+    # 75th percentile captures a stronger, but still historically observed, response.
+    position = 0.75 * (len(responses) - 1)
+    lower = int(math.floor(position))
+    upper = int(math.ceil(position))
+    fraction = position - lower
+    beta = responses[lower] * (1.0 - fraction) + responses[upper] * fraction
+    return {"valid": math.isfinite(beta) and beta > 0,
+            "samples": len(responses), "responseBeta": beta}
+
+
 def calculate_maximum_pump(*, price: float, circulating_now: float | None,
     spot_klines: Sequence[Sequence[Any]] | None,
-    futures_klines: Sequence[Sequence[Any]] | None, now_ms: int) -> dict[str, Any]:
+    futures_klines: Sequence[Sequence[Any]] | None, now_ms: int,
+    spot_history_klines: Sequence[Sequence[Any]] | None = None,
+    spot_ask_depth_5pct: float | None = None) -> dict[str, Any]:
+    """Estimate pump capacity from current Spot flow, this coin's history and current ask depth.
+
+    Circulating supply is an optional weighting/diagnostic input, never a hard gate.
+    Futures remain a separate derivatives-pressure series and are not counted as Spot demand.
+    """
     spot = _window_parts(spot_klines, now_ms)
     futures = _window_parts(futures_klines, now_ms)
     supply = _f(circulating_now)
+    ask_depth = max(0.0, _f(spot_ask_depth_5pct))
+    calibration = _daily_response_calibration(spot_history_klines)
     result = {
         "spot": spot, "futures": futures,
         "futuresNetBuyQuote": futures["netBuyQuote"],
@@ -63,21 +104,44 @@ def calculate_maximum_pump(*, price: float, circulating_now: float | None,
         "spotNetBuyBase": spot["netBuyBase"],
         "spotTurnoverPctOfSupply": spot["volumeBase"] / supply * 100 if supply > 0 else None,
         "spotDemandPctOfSupply": spot["netBuyBase"] / supply * 100 if supply > 0 else None,
+        "circulatingSupplyUsed": supply if supply > 0 else None,
+        "supplyWeightApplied": supply > 0,
+        "spotAskDepth5pctUsdt": ask_depth if ask_depth > 0 else None,
+        "calibrationSamples": calibration["samples"],
+        "responseBeta75": calibration["responseBeta"],
         "capApplied": False,
         "futuresTreatment": "Separate derivative pressure; not counted as spot token accumulation.",
     }
-    if spot["volumeBase"] <= 0:
+    if spot["volumeQuote"] <= 0:
         return {**result, "status": "DATA_INSUFFICIENT",
                 "reason": "Pasangan Spot tidak tersedia atau data candle Spot 24 jam tidak ditemukan."}
-    if price <= 0 or supply <= 0:
+    if price <= 0:
         return {**result, "status": "DATA_INSUFFICIENT",
-                "reason": "Harga atau circulating supply saat ini tidak tersedia/valid."}
-    demand = max(0.0, spot["netBuyBase"]) / supply
-    turnover = spot["volumeBase"] / supply
-    ratio = demand * (1.0 + turnover)
-    return {**result, "status": "CALCULATED", "estimatedPumpPct": ratio * 100,
-            "estimatedMaxPrice": price * (1.0 + ratio), "currentPrice": price,
-            "circulatingSupply": supply, "marketCap": price * supply,
-            "formula": "100 * max(spot_net_buy_base_24h / circulating_supply, 0) * (1 + spot_volume_base_24h / circulating_supply)",
-            "horizon": "Rolling 24H closed-candle flow pressure snapshot",
-            "warning": "Model tekanan permintaan berbobot supply, bukan jaminan harga. Dampak aktual juga bergantung pada likuiditas dan order book."}
+                "reason": "Harga Spot saat ini tidak tersedia atau tidak valid."}
+    if not calibration["valid"]:
+        return {**result, "status": "CALIBRATION_INSUFFICIENT",
+                "reason": f"Respons harga historis positif belum cukup untuk kalibrasi per koin (minimal {MIN_CALIBRATION_SAMPLES} sampel; tersedia {calibration['samples']})."}
+    if ask_depth <= 0:
+        return {**result, "status": "LIQUIDITY_INSUFFICIENT",
+                "reason": "Ask depth Spot sampai rentang 5% tidak tersedia; kapasitas pump belum dapat disesuaikan dengan hambatan likuiditas."}
+
+    positive_net_buy = max(0.0, spot["netBuyQuote"])
+    current_imbalance = positive_net_buy / spot["volumeQuote"]
+    liquidity_multiplier = 1.0 + positive_net_buy / ask_depth
+    estimated_log_return = calibration["responseBeta"] * current_imbalance * liquidity_multiplier
+    estimated_pump_pct = math.expm1(estimated_log_return) * 100.0
+    if not math.isfinite(estimated_pump_pct):
+        return {**result, "status": "MODEL_NUMERIC_ERROR",
+                "reason": "Hasil kalibrasi menghasilkan nilai numerik tidak valid."}
+    return {
+        **result, "status": "CALCULATED",
+        "estimatedPumpPct": estimated_pump_pct,
+        "estimatedMaxPrice": price * (1.0 + estimated_pump_pct / 100.0),
+        "currentPrice": price,
+        "currentSpotImbalance": current_imbalance,
+        "liquidityMultiplier": liquidity_multiplier,
+        "formula": "100 * (exp(beta75_coin * max(SpotNetBuyQuote,0)/SpotQuoteVolume * (1 + max(SpotNetBuyQuote,0)/SpotAskDepth5pct)) - 1)",
+        "horizon": "Next 24H capacity estimate from current closed 24H Spot flow",
+        "calibrationMethod": "75th percentile of positive daily log-price-return / Spot taker-imbalance ratios for this coin",
+        "warning": "Estimasi kapasitas tekanan pump, bukan jaminan harga atau target trading. Supply hanya menjadi bobot tambahan jika tersedia; Futures tetap terpisah.",
+    }
