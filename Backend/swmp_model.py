@@ -66,3 +66,22 @@ def calculate_market_stress(*, previous_bid_volume: float, previous_ask_volume: 
         "tauMax": tau_max, "stress": stress, "imbalance": imbalance,
         "priceReturn": price_return, "commutator": commutator,
     }
+
+
+def temporal_contraction(values: Iterable[float], *, ticks: int = 15,
+                         alpha: float = 0.25) -> float:
+    """Exponentially contract the newest temporal stress samples."""
+    samples = [_f(v) for v in values][-max(1, int(ticks)):][::-1]
+    if not samples:
+        return 0.0
+    weights = [math.exp(-max(0.0, _f(alpha)) * k) for k in range(len(samples))]
+    return sum(v * w for v, w in zip(samples, weights)) / sum(weights)
+
+
+def directional_persistence(values: Iterable[float], *, ticks: int = 10) -> float:
+    """Mean sign over the latest full window; zeros count as neutral."""
+    window = max(1, int(ticks))
+    samples = [_f(v) for v in values][-window:]
+    if len(samples) < window:
+        return 0.0
+    return sum(1.0 if v > 0 else -1.0 if v < 0 else 0.0 for v in samples) / window
