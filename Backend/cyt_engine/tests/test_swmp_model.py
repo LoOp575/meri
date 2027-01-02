@@ -51,7 +51,9 @@ def test_pump_capacity_calculates_without_circulating_supply():
     assert result["circulatingSupplyUsed"] is None
     assert result["capApplied"] is False
     assert result["calibrationSamples"] >= 8
-    # Futures are reported independently and do not enter the Spot formula.
+    assert result["derivativesMultiplier"] > 1.0
+    assert result["supplyMultiplier"] == 1.0
+    # Futures affect the pressure multiplier, but remain a separate derivatives series.
     assert result["futuresNetBuyBase"] > result["spotNetBuyBase"]
 
 
@@ -74,6 +76,7 @@ def test_supply_is_optional_weight_not_a_hard_gate():
     assert with_supply["spotDemandPctOfSupply"] is not None
     assert with_supply["supplyMultiplier"] > 1.0
     assert with_supply["estimatedPumpPct"] > without_supply["estimatedPumpPct"]
+    assert without_supply["derivativesMultiplier"] == 1.0
 
 
 def test_negative_spot_net_buy_does_not_create_positive_pump_pressure():
