@@ -1,9 +1,11 @@
 """Minimal Vercel entrypoint for the isolated CYT Review application."""
 from flask import Flask, redirect
 from cyt_routes import cyt_bp
+from swmp_routes import swmp_bp
 
 app = Flask(__name__)
 app.register_blueprint(cyt_bp)
+app.register_blueprint(swmp_bp)
 
 
 @app.get("/review/<symbol>")
