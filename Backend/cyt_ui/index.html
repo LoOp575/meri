@@ -136,6 +136,12 @@ function paint(data){
  {label:"P_acc × 100",data:series.map(x=>x.P_acc*100),borderColor:"#39d99a",borderWidth:1.8,pointRadius:0,tension:.22},
  {label:"50 reference",data:series.map(()=>50),borderColor:"#65788d",borderDash:[4,4],borderWidth:1,pointRadius:0}
  ]},{scales:{...common.scales,y:{...common.scales.y,min:0,max:100}}});
+ charts.oscChart.$closedLabels=labels.slice();
+ charts.oscChart.$closedData=[
+  series.map(x=>x.S_DR),
+  series.map(x=>x.P_acc*100),
+  series.map(()=>50)
+ ];
  draw("volumeChart","bar",{labels,datasets:[
  {label:"Quote volume",data:series.map(x=>x.quoteVolume),backgroundColor:"rgba(75,131,177,.58)",yAxisID:"y"},
  {type:"line",label:"Taker buy share",data:series.map(x=>x.buyPressureRatio==null?null:x.buyPressureRatio*100),borderColor:"#39d99a",borderWidth:2,pointRadius:0,yAxisID:"y1",tension:.2}
@@ -201,6 +207,21 @@ async function refreshFactorPreview(symbol){
    dataset.pointHoverRadius=dataset.data.map((_,i)=>i===dataset.data.length-1?6:2);
   });
   chart.update("none");
+  const oscillator=charts.oscChart;
+  if(oscillator&&oscillator.$closedLabels&&oscillator.$closedData){
+   const liveLabel="LIVE "+progress+"%";
+   const sdr=Number(body.factors?.S_DR);
+   const pacc=Number(body.factors?.P_acc);
+   oscillator.data.labels=[...oscillator.$closedLabels,liveLabel];
+   const liveValues=[sdr,pacc,50];
+   oscillator.data.datasets.forEach((dataset,index)=>{
+    const value=liveValues[index];
+    dataset.data=[...oscillator.$closedData[index],Number.isFinite(value)?value:null];
+    dataset.pointRadius=dataset.data.map((_,i)=>i===dataset.data.length-1?4:0);
+    dataset.pointHoverRadius=dataset.data.map((_,i)=>i===dataset.data.length-1?6:2);
+   });
+   oscillator.update("none");
+  }
   $("factorPreviewStatus").textContent=body.mode+" · current "+pct(body.currentWeight,0)+" · previous "+pct(body.previousWeight,0);
  }catch(error){
   const status=$("factorPreviewStatus");
