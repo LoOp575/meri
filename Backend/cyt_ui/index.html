@@ -101,7 +101,7 @@ function dateLabel(x){return x?new Date(Number(x)).toLocaleDateString("id-ID",{d
 function paint(data){
  const a=data.analysis,h=data.history,series=h.series||[],s=a.scores,f=a.features;
  const symbol=(data.symbol||a.symbol||"").toUpperCase();
- if(location.pathname.startsWith("/review/")) $("app").classList.add("detail-mode");
+ if(location.pathname.startsWith("/api/cyt/review/")) $("app").classList.add("detail-mode");
  $("reviewSymbol").textContent=symbol+" · REVIEW";
  $("reviewMeta").textContent="BINANCE USDⓈ-M FUTURES · 1D · "+data.closedCandles+" CLOSED CANDLES · ORIGINAL CYT ENGINE";
  $("reviewVerdict").textContent=a.verdict;$("reviewVerdict").className="verdict "+a.verdict;
@@ -191,7 +191,7 @@ function startLive(symbol){
  liveTimer=setInterval(()=>refreshLive(symbol),15000);
 }
 \nasync function load(){
- const pathMatch=location.pathname.match(/^\/review\/([A-Z0-9]{3,30})\/?$/i);
+ const pathMatch=location.pathname.match(/^\/api\/cyt\/review\/([A-Z0-9]{3,30})\/?$/i);
  const symbol=(pathMatch?decodeURIComponent(pathMatch[1]):$("symbol").value).trim().toUpperCase();if(!/^[A-Z0-9]{3,30}$/.test(symbol)){$("status").textContent="Invalid symbol";return}
  $("symbol").value=symbol;$("load").disabled=true;$("load").textContent="Analyzing…";$("status").textContent="Fetching closed futures candles…";$("app").classList.add("loading");
  try{
@@ -201,7 +201,7 @@ function startLive(symbol){
  }catch(e){$("status").innerHTML='<span class="error">'+escapeHtml(e.message)+'</span>'}
  finally{$("load").disabled=false;$("load").textContent="Analyze market ↗";$("app").classList.remove("loading")}
 }
-if(location.pathname.startsWith("/review/")){$("app").classList.add("detail-mode");$("symbol").value=decodeURIComponent(location.pathname.split("/").filter(Boolean).pop()||"BTCUSDT");}
+if(location.pathname.startsWith("/api/cyt/review/")){$("app").classList.add("detail-mode");$("symbol").value=decodeURIComponent(location.pathname.split("/").filter(Boolean).pop()||"BTCUSDT");}
 $("load").addEventListener("click",load);$("symbol").addEventListener("keydown",e=>{if(e.key==="Enter")load()});
 load();
 </script>
@@ -252,7 +252,7 @@ load();
    document.getElementById("watchTableCount").textContent=watchlist.length+" COINS";
    const rowHtml=(items,kind,emptyText)=>items.length?items.map(x=>{
      const reasons=Array.isArray(x.reasons)&&x.reasons.length?x.reasons.join(" · "):(kind==="LONG"?"Seluruh kriteria verdict LONG terpenuhi.":"Belum memenuhi kriteria verdict LONG.");
-     return '<tr style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800"><a class="review-link" href="/review/'+encodeURIComponent(x.symbol)+'">'+esc(x.symbol)+'</a></td><td><span class="verdict '+kind+'">'+kind+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td><td style="min-width:240px;max-width:420px;white-space:normal;color:var(--muted)">'+esc(reasons)+'</td></tr>';
+     return '<tr style="border-top:1px solid var(--line)"><td style="padding:10px;font-weight:800"><a class="review-link" href="/api/cyt/review/'+encodeURIComponent(x.symbol)+'">'+esc(x.symbol)+'</a></td><td><span class="verdict '+kind+'">'+kind+'</span></td><td>'+esc(fmtNum(x.price,8))+'</td><td>'+esc(fmtNum(x.scores?.Q_DR))+'</td><td>'+esc(fmtNum(x.scores?.S_DR))+'</td><td>'+esc(pctNum(x.scores?.P_acc))+'</td><td>'+esc(pctNum(x.features?.gOrganic))+'</td><td style="min-width:240px;max-width:420px;white-space:normal;color:var(--muted)">'+esc(reasons)+'</td></tr>';
    }).join(""):'<tr><td colspan="8" class="sub" style="padding:14px">'+emptyText+'</td></tr>';
    document.getElementById("qualifiedRows").innerHTML=rowHtml(qualified,"LONG","Belum ada koin QUALIFIED pada hasil pemindaian ini.");
    document.getElementById("watchRows").innerHTML=rowHtml(watchlist,"WATCH","Belum ada koin WATCH pada hasil pemindaian ini.");
