@@ -37,7 +37,7 @@ Maximum Pump adalah estimasi kapasitas kenaikan harga yang didukung tekanan tran
 - Net taker buy Spot 24 jam terakhir dari candle tertutup.
 - Kalibrasi respons harga khusus koin: persentil ke-75 dari rasio positive daily log-return terhadap Spot taker imbalance selama histori 30 hari.
 - Ask-side Spot order-book depth sampai rentang 5% sebagai pengali hambatan likuiditas.
-- Circulating supply sebagai metrik pembobot tambahan bila tersedia. Supply yang hilang/tidak valid tidak mematikan estimasi.
+- Circulating supply sebagai pembobot dinamis bila tersedia: net buy base relatif terhadap supply dan turnover base relatif terhadap supply. Supply yang hilang/tidak valid membuat multiplier supply netral (1), bukan mematikan estimasi.
 - Futures flow, OI, dan funding tetap dilaporkan terpisah dan tidak dihitung sebagai akumulasi Spot.
 
 Jika histori respons positif belum mencapai 8 sampel, Spot flow tidak tersedia, atau Spot ask depth tidak tersedia, model mengembalikan status data/kualifikasi yang sesuai, bukan angka buatan. Tidak ada hard cap persentase. Hasil adalah estimasi riset berdasarkan snapshot saat ini, bukan jaminan harga.
