@@ -64,7 +64,21 @@
  <article class="metric"><div class="k">S_FILE · INSTABILITY</div><div class="v" id="sfile">--</div><div class="hint">Score / 100</div></article>
  <article class="metric"><div class="k">P_BAD · ADVERSE RISK</div><div class="v" id="pbad">--</div><div class="hint">Original heuristic score</div></article>
 </section>
-<section class="panel"><div class="panelhead"><div><h2>PRICE STRUCTURE · DEMAND CLOUD</h2><div class="sub">Daily close against original CYT VWAP-20 · last 90 points</div></div><span class="sub" id="lastprice">--</span></div><div class="chartbox"><canvas id="priceChart"></canvas></div></section>
+
+<section class="panel" id="livePressurePanel">
+ <div class="panelhead"><div><h2>LIVE PRESSURE · REVERSAL MONITOR</h2><div class="sub">Last traded price + candle berjalan · preview sementara, bukan sinyal transaksi</div></div><span class="verdict WATCH" id="liveMode">CONNECTING</span></div>
+ <div class="metrics" style="grid-template-columns:repeat(3,minmax(0,1fr));margin:0">
+  <article class="metric"><div class="k">HISTORICAL TREND</div><div class="v" id="liveTrend">--</div><div class="hint" id="liveTrendHint">7 closed daily candles</div></article>
+  <article class="metric"><div class="k">LIVE PRESSURE</div><div class="v" id="livePressureValue">--</div><div class="hint">Bounded composite preview · 0–100</div></article>
+  <article class="metric"><div class="k">REVERSAL STATE</div><div class="v" id="liveReversal">--</div><div class="hint" id="liveInterpretation">Menunggu data live</div></article>
+ </div>
+ <div class="details" style="margin-top:12px">
+  <div><div class="kv"><span>Last traded price</span><b id="livePrice">--</b></div><div class="kv"><span>Change from daily open</span><b id="liveChange">--</b></div></div>
+  <div><div class="kv"><span>Taker buy share</span><b id="liveBuyShare">--</b></div><div class="kv"><span>Volume pace vs elapsed day</span><b id="liveVolumePace">--</b></div></div>
+ </div>
+ <div class="sub" id="liveUpdated" style="margin-top:10px">Live data belum diterima.</div>
+</section>
+\n<section class="panel"><div class="panelhead"><div><h2>PRICE STRUCTURE · DEMAND CLOUD</h2><div class="sub">Daily close against original CYT VWAP-20 · last 90 points</div></div><span class="sub" id="lastprice">--</span></div><div class="chartbox"><canvas id="priceChart"></canvas></div></section>
 <section class="grid2">
  <article class="panel"><div class="panelhead"><div><h2>DEMAND OSCILLATOR</h2><div class="sub">S_DR and P_acc scaled to 0–100</div></div></div><div class="chartbox small"><canvas id="oscChart"></canvas></div></article>
  <article class="panel"><div class="panelhead"><div><h2>VOLUME & BUY PRESSURE</h2><div class="sub">Daily quote volume · taker-buy base share</div></div></div><div class="chartbox small"><canvas id="volumeChart"></canvas></div></article>
@@ -134,14 +148,56 @@ function paint(data){
  ]},{scales:{...common.scales,y:{...common.scales.y,min:0,max:100}}});
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-async function load(){
+
+let liveTimer=null, liveSmoothed=null, liveCandleKey=null;
+function paintLive(raw){
+ const key=String(raw.candleOpenTime||"");
+ if(key!==liveCandleKey){liveCandleKey=key;liveSmoothed=null}
+ const alpha=0.25;
+ liveSmoothed=liveSmoothed===null?Number(raw.livePressure):(liveSmoothed*(1-alpha)+Number(raw.livePressure)*alpha);
+ const trend=$("liveTrend"), reversal=$("liveReversal"), pressure=$("livePressureValue");
+ trend.textContent=raw.trendState;
+ trend.className="v "+(raw.trendState==="BULLISH"?"tone-green":raw.trendState==="BEARISH"?"tone-red":"tone-yellow");
+ pressure.textContent=fmt(liveSmoothed,1)+"/100";
+ pressure.className="v "+(liveSmoothed>=60?"tone-green":liveSmoothed<=40?"tone-red":"tone-yellow");
+ reversal.textContent=raw.reversalState.replaceAll("_"," ");
+ reversal.className="v "+(raw.reversalState.includes("BULLISH")||raw.reversalState.includes("DEVELOPING")?"tone-green":raw.reversalState.includes("BEARISH")?"tone-red":"tone-yellow");
+ $("liveMode").textContent=raw.dataMode==="CONFIRMED"?"CONFIRMED":"LIVE PREVIEW";
+ $("liveMode").className="verdict "+(raw.dataMode==="CONFIRMED"?"LONG":"WATCH");
+ $("liveTrendHint").textContent="7D close return: "+pct(raw.trendReturn7d);
+ $("liveInterpretation").textContent=raw.interpretation;
+ $("livePrice").textContent=Number(raw.lastPrice).toLocaleString("en-US",{maximumFractionDigits:8});
+ $("liveChange").textContent=pct(raw.priceChangeFromOpen);
+ $("liveBuyShare").textContent=pct(raw.buyPressureRatio);
+ $("liveVolumePace").textContent=fmt(raw.volumePace,2)+"×";
+ $("liveUpdated").textContent="Update "+new Date(raw.asOf).toLocaleTimeString("id-ID")+" · smoothing tampilan α=0.25 · raw pressure "+fmt(raw.livePressure,1)+"/100";
+}
+async function refreshLive(symbol){
+ try{
+  const response=await fetch("/api/cyt/live/"+encodeURIComponent(symbol),{headers:{Accept:"application/json"},cache:"no-store"});
+  const body=await response.json();
+  if(!response.ok||!body.ok)throw new Error(body.error||"Live data unavailable");
+  paintLive(body);
+ }catch(error){
+  $("liveMode").textContent="DATA ERROR";
+  $("liveMode").className="verdict AVOID";
+  $("liveUpdated").textContent="Live monitor: "+error.message;
+ }
+}
+function startLive(symbol){
+ if(liveTimer)clearInterval(liveTimer);
+ liveSmoothed=null;liveCandleKey=null;
+ refreshLive(symbol);
+ liveTimer=setInterval(()=>refreshLive(symbol),15000);
+}
+\nasync function load(){
  const pathMatch=location.pathname.match(/^\/review\/([A-Z0-9]{3,30})\/?$/i);
  const symbol=(pathMatch?decodeURIComponent(pathMatch[1]):$("symbol").value).trim().toUpperCase();if(!/^[A-Z0-9]{3,30}$/.test(symbol)){$("status").textContent="Invalid symbol";return}
  $("symbol").value=symbol;$("load").disabled=true;$("load").textContent="Analyzing…";$("status").textContent="Fetching closed futures candles…";$("app").classList.add("loading");
  try{
   const res=await fetch("/api/cyt/review?symbol="+encodeURIComponent(symbol),{headers:{Accept:"application/json"}});
   const body=await res.json();if(!res.ok||!body.ok)throw new Error(body.error||body.analysis?.reason||"Analysis unavailable");
-  paint(body);$("status").textContent="Updated · "+new Date().toLocaleTimeString("id-ID");
+  paint(body);startLive(symbol);$("status").textContent="Updated · "+new Date().toLocaleTimeString("id-ID");
  }catch(e){$("status").innerHTML='<span class="error">'+escapeHtml(e.message)+'</span>'}
  finally{$("load").disabled=false;$("load").textContent="Analyze market ↗";$("app").classList.remove("loading")}
 }
