@@ -270,9 +270,28 @@ def analyze_candles(candles: list[dict[str, Any]]) -> dict[str, Any]:
         signal[original_i] = compact_signal[compact_i]
     bb_mid, bb_upper, bb_lower = _bollinger(closes, 20, 2.0)
     williams: list[float | None] = [None] * len(rows)
-    for i in range(13, len(rows)):
-        hh, ll = max(highs[i - 13:i + 1]), min(lows[i - 13:i + 1])
-        williams[i] = -100.0 * (hh - closes[i]) / (hh - ll) if hh > ll else 0.0
+    stochastic_k: list[float | None] = [None] * len(rows)
+    cci20: list[float | None] = [None] * len(rows)
+    donchian_high: list[float | None] = [None] * len(rows)
+    donchian_low: list[float | None] = [None] * len(rows)
+    typical = [(highs[j] + lows[j] + closes[j]) / 3.0 for j in range(len(rows))]
+    adl = [0.0] * len(rows)
+    for j in range(len(rows)):
+        if j:
+            clv_j = ((2 * closes[j] - highs[j] - lows[j]) / (highs[j] - lows[j])) if highs[j] > lows[j] else 0.0
+            adl[j] = adl[j - 1] + clv_j * volumes[j]
+        if j >= 13:
+            hh, ll = max(highs[j - 13:j + 1]), min(lows[j - 13:j + 1])
+            williams[j] = -100.0 * (hh - closes[j]) / (hh - ll) if hh > ll else 0.0
+            stochastic_k[j] = 100.0 * (closes[j] - ll) / (hh - ll) if hh > ll else 50.0
+        if j >= 19:
+            window = typical[j - 19:j + 1]
+            mean = sum(window) / 20.0
+            mean_dev = sum(abs(x - mean) for x in window) / 20.0
+            cci20[j] = (typical[j] - mean) / (0.015 * mean_dev) if mean_dev > EPS else 0.0
+            donchian_high[j] = max(highs[j - 19:j + 1])
+            donchian_low[j] = min(lows[j - 19:j + 1])
+    stochastic_d = _sma([float(x or 0.0) for x in stochastic_k], 3)
 
     i = len(rows) - 1
     cloud_idx = i - 26  # cloud currently visible was calculated 26 periods earlier
@@ -308,6 +327,11 @@ def analyze_candles(candles: list[dict[str, Any]]) -> dict[str, Any]:
                  "histogram": clean((last(macd_line) - last(signal)) if last(macd_line) is not None and last(signal) is not None else None)},
         "bollinger20": {"middle": clean(last(bb_mid)), "upper": clean(last(bb_upper)), "lower": clean(last(bb_lower))},
         "williamsR14": clean(last(williams)),
+        "stochastic14": {"k": clean(last(stochastic_k)), "d": clean(last(stochastic_d))},
+        "cci20": clean(last(cci20)),
+        "donchian20": {"upper": clean(last(donchian_high)), "lower": clean(last(donchian_low))},
+        "adl": clean(last(adl)),
+        "roc10Percent": clean(((closes[i] / closes[i - 10] - 1.0) * 100.0) if i >= 10 and closes[i - 10] else None),
         "ema20": clean(last(_ema(closes, 20))), "ema50": clean(last(_ema(closes, 50))),
     }
     return {
