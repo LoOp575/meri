@@ -11,6 +11,7 @@ Meridian CYT Review & Research backend.
 | `Backend/cyt_ui/index.html` | UI responsif (Chart.js) | Aktif |
 | `Backend/Server.py` + `Backend/Screner.py` | Server eksperimen: screener v2 + neuron online/refit/weight-lab | Terisolasi (bukan entrypoint Vercel) |
 | `Backend/fokker_planck.py` | Solver Itô Fokker–Planck 1D (Chang–Cooper) + analisis distribusi | Riset / modul mandiri |
+| `Backend/meridian_v3.py` + `docs/MERIDIAN_V3_SPEC.md` | Lab v3: scanner robust-demand (FIX A/B/C + RANK) + analisis koin 3-sumbu (Quality × Risk × Timing) di atas modul eksis | Proposal / lab (bukan produksi) |
 | `Backend/Cryptorank.py`, `Backend/market_data.py` | Tokenomics & akses data pasar dengan fallback chain jujur | Modul pendukung |
 
 Semua harga/volume berasal dari endpoint publik Binance — **tanpa kunci API, tanpa order/trading, tanpa data demo**.
@@ -56,6 +57,7 @@ Endpoint utama: `/api/cyt/ui`, `/api/cyt/health`, `/api/cyt/review?symbol=BTCUSD
 
 ```bash
 python3 -m pytest -q                      # 25+ tes kontrak & rumus
+python3 Backend/meridian_v3.py selftest   # lab v3 (FIX A/B/C + integrasi 3-sumbu)
 python3 Backend/market_data.py            # self-test mandiri
 python3 Backend/Cryptorank.py
 python3 Backend/fokker_planck.py
