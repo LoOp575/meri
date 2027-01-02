@@ -356,7 +356,9 @@ def analyze(
             futures_ticker=ticker, oi_rows=oi_rows,
             spot_available=bool(spot_raw), spot_depth=spot_depth,
             futures_depth=depth, fetched_at=int(time.time() * 1000),
-            warnings=warnings,
+            warnings=warnings, spot_daily=spot_history_30d,
+            futures_daily=candles[-90:], spot_hourly=spot_30,
+            futures_hourly=futures_24h, funding_rows=funding_rows,
         ),
         "binanceAuth": binance_client.credential_status(),
         "periodDays": 30, "supply": {
