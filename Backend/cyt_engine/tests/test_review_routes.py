@@ -56,3 +56,24 @@ def test_review_ui_route_serves_dashboard():
     assert response.status_code == 200
     assert b"CYT Review" in response.data
     assert b"priceChart" in response.data
+
+
+
+def test_live_review_route_returns_provisional_pressure(monkeypatch):
+    payload = {
+        "ok": True, "symbol": "BTCUSDT", "interval": "1d",
+        "dataMode": "LIVE_PREVIEW", "trendState": "BEARISH",
+        "livePressure": 68.2, "reversalState": "REVERSAL_DEVELOPING",
+    }
+    monkeypatch.setattr(cyt_routes, "_load_live_market", lambda symbol: payload)
+    response = _client().get("/api/cyt/live/BTCUSDT")
+    body = response.get_json()
+    assert response.status_code == 200
+    assert body["dataMode"] == "LIVE_PREVIEW"
+    assert body["trendState"] == "BEARISH"
+    assert body["reversalState"] == "REVERSAL_DEVELOPING"
+
+
+def test_live_review_route_rejects_malformed_symbol():
+    response = _client().get("/api/cyt/live/BTC-USDT")
+    assert response.status_code == 400
