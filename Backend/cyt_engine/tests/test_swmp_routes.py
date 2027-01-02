@@ -1,10 +1,13 @@
-"""Contract & robustness tests for the SWMP manual analysis module."""
+"""Contract & robustness tests for the SWMP Binance integration."""
 import time
 
 import httpx
 from flask import Flask
 
 from Backend import swmp_routes
+
+
+DAY = 86_400_000
 
 
 class _Resp:
@@ -15,22 +18,20 @@ class _Resp:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise httpx.HTTPStatusError(
-                f"HTTP {self.status_code}", request=None, response=self
-            )
+            raise httpx.HTTPStatusError(f"HTTP {self.status_code}", request=None, response=self)
 
     def json(self):
         return self._data
 
 
-def _fake_klines(now_ms):
-    day = 86_400_000
+def _fake_klines(now_ms, interval_ms=DAY, count=95):
     rows = []
-    for i in range(95):
-        ot = now_ms - (95 - i) * day
-        c = 100.0 + i * 0.1
-        rows.append([ot, str(c), str(c * 1.01), str(c * 0.99), str(c), "1000",
-                     ot + day - 1, str(c * 1000), 100, "550", str(550 * c)])
+    for i in range(count):
+        ot = now_ms - (count - i) * interval_ms
+        close = 100.0 + i * 0.1
+        rows.append([ot, str(close), str(close * 1.01), str(close * 0.99),
+                     str(close), "1000", ot + interval_ms - 1,
+                     str(close * 1000), 100, "550", str(550 * close)])
     return rows
 
 
@@ -38,29 +39,33 @@ def _client(monkeypatch, *, oi_fails=False):
     now_ms = int(time.time() * 1000)
 
     def fake_get(self, url, params=None, headers=None):
+        params = params or {}
         if "exchangeInfo" in url:
             return _Resp({"symbols": [{
                 "symbol": "GUSDT", "contractType": "PERPETUAL",
                 "quoteAsset": "USDT", "status": "TRADING",
+                "isSpotTradingAllowed": True,
             }]})
         if "klines" in url:
-            return _Resp(_fake_klines(now_ms))
+            interval = params.get("interval", "1d")
+            return _Resp(_fake_klines(now_ms, 3_600_000 if interval == "1h" else DAY,
+                                      25 if interval == "1h" else 95))
         if "openInterestHist" in url:
             if oi_fails:
                 return _Resp({"code": -1121, "msg": "Invalid symbol."}, 400)
-            return _Resp([{"timestamp": now_ms - (30 - i) * 86_400_000,
+            return _Resp([{"timestamp": now_ms - (30 - i) * DAY,
                            "sumOpenInterestValue": "100000"} for i in range(30)])
         if "fundingRate" in url:
             return _Resp([{"fundingTime": now_ms - (100 - i) * 28_800_000,
                            "fundingRate": "0.0001"} for i in range(100)])
         if "ticker/24hr" in url:
-            return _Resp({"lastPrice": "109.4"})
+            return _Resp({"lastPrice": "109.4", "volume": "25000", "quoteVolume": "2700000"})
         if "depth" in url:
             return _Resp({"asks": [["109.5", "100"]], "bids": [["109.4", "120"]]})
         raise AssertionError(f"Unexpected URL: {url}")
 
     monkeypatch.setattr(httpx.Client, "get", fake_get)
-    swmp_routes._EXCHANGE_CACHE.clear()  # force fresh exchangeInfo
+    swmp_routes._EXCHANGE_CACHE.clear()
     app = Flask(__name__)
     app.register_blueprint(swmp_routes.swmp_bp)
     return app.test_client()
@@ -70,32 +75,25 @@ def test_swmp_page_and_symbol_validation(monkeypatch):
     c = _client(monkeypatch)
     page = c.get("/swmp")
     assert page.status_code == 200
-    assert b"supplyNow" not in page.data and b"supplyOld" not in page.data
+    assert b"BINANCE_API_KEY" in page.data
     bad = c.get("/api/swmp/analyze?symbol=G-USDT")
     assert bad.status_code == 400 and bad.get_json()["ok"] is False
 
 
-def test_swmp_analyze_returns_auto_supply_payload(monkeypatch):
-    from Backend import coinglass
-    monkeypatch.setattr(coinglass, "resolve_supply", lambda _sym: {
-        "status": "AVAILABLE", "circulatingNow": 1_000_000.0,
-        "circulating90dAgo": 900_000.0, "totalSupply": 2_000_000.0,
-        "source": "CoinGlass", "warning": None,
-    })
+def test_swmp_analyze_reports_supply_unavailable_without_fabrication(monkeypatch):
     c = _client(monkeypatch)
     r = c.get("/api/swmp/analyze?symbol=GUSDT")
     body = r.get_json()
     assert r.status_code == 200 and body["ok"] is True
-    assert body["supply"]["status"] == "AVAILABLE"
-    assert body["supply"]["source"] == "CoinGlass"
+    assert body["supply"]["status"] == "INSUFFICIENT"
+    assert body["supply"]["source"] == "UNAVAILABLE"
+    assert body["supply"]["circulatingNow"] is None
+    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
+    assert body["volume"]["source"] == "Binance Spot"
+    assert body["volume"]["spotCandles24h"] == 24
     assert body["derivatives"]["oiSamples"] == 30
     assert body["derivatives"]["fundingSamples"] == 90
-    assert "manual" in body["model"]["scanner"].lower()
-    assert body["pumpEstimate"]["status"] == "CALCULATED"
-    assert body["volume"]["source"] == "Binance Spot"
-    assert body["volume"]["spotCandles24h"] > 0
-    assert body["warnings"] == []
-    # exchangeInfo kini ter-cache, tidak dipanggil ulang.
+    assert body["binanceAuth"]["authentication"] == "PUBLIC_ONLY"
     assert swmp_routes._EXCHANGE_CACHE.get() is not None
 
 
@@ -109,7 +107,7 @@ def test_swmp_degrades_gracefully_when_oi_endpoint_fails(monkeypatch):
 
 
 def test_swmp_reports_upstream_endpoint_on_failure(monkeypatch):
-    def failing_get(self, url, params=None):
+    def failing_get(self, url, params=None, headers=None):
         return _Resp({"code": -1003, "msg": "Too many requests"}, 429)
 
     monkeypatch.setattr(httpx.Client, "get", failing_get)
@@ -123,67 +121,33 @@ def test_swmp_reports_upstream_endpoint_on_failure(monkeypatch):
     assert "exchangeInfo" in body["endpoint"]
 
 
-def test_coinglass_without_key_reports_honest_unavailable(monkeypatch):
-    from Backend import coinglass
-
-    monkeypatch.delenv("COINGLASS_API_KEY", raising=False)
-    coinglass.CACHE.clear()
-    out = coinglass.resolve_supply("GUSDT")
-    assert out["status"] == "UNAVAILABLE"
-    assert "COINGLASS_API_KEY" in out["warning"]
-    assert out["circulatingNow"] is None and out["totalSupply"] is None
-
-
-def test_coinglass_parses_history_and_total_supply(monkeypatch):
-    from Backend import coinglass
-
-    monkeypatch.setenv("COINGLASS_API_KEY", "test-key")
-    coinglass.CACHE.clear()
-    day_ms = 86_400_000
-    now_ms = int(time.time() * 1000) // day_ms * day_ms
-
-    seen_headers = []
+def test_spot_pair_missing_is_not_replaced_by_futures(monkeypatch):
+    now_ms = int(time.time() * 1000)
 
     def fake_get(self, url, params=None, headers=None):
-        seen_headers.append(headers or {})
-        if "market-data-history" in url:
-            return _Resp({"code": "0", "data": [
-                {"timestamp": now_ms - 120 * day_ms, "circulating_supply": "8000000", "market_cap": 1},
-                {"timestamp": now_ms - 90 * day_ms, "circulating_supply": "9000000", "market_cap": 1},
-                {"timestamp": now_ms - day_ms, "circulating_supply": "10000000", "market_cap": 1},
-            ]})
-        if "unlock-list" in url:
-            return _Resp({"code": "0", "data": [
-                {"symbol": "G", "total_supply": "20000000", "circulating_supply": "10000000"},
-            ]})
+        if "exchangeInfo" in url and "api.binance.com" in url:
+            return _Resp({"symbols": []})
+        if "exchangeInfo" in url:
+            return _Resp({"symbols": [{"symbol": "GUSDT", "contractType": "PERPETUAL",
+                                      "quoteAsset": "USDT", "status": "TRADING"}]})
+        if "klines" in url:
+            interval = (params or {}).get("interval", "1d")
+            return _Resp(_fake_klines(now_ms, 3_600_000 if interval == "1h" else DAY,
+                                      25 if interval == "1h" else 95))
+        if "openInterestHist" in url:
+            return _Resp([])
+        if "fundingRate" in url:
+            return _Resp([])
+        if "ticker/24hr" in url:
+            return _Resp({"lastPrice": "109.4"})
+        if "depth" in url:
+            return _Resp({"asks": [], "bids": []})
         raise AssertionError(url)
 
-    monkeypatch.setattr(coinglass.httpx.Client, "get", fake_get)
-    out = coinglass.resolve_supply("GUSDT")
-    assert out["circulatingNow"] == 10_000_000.0
-    assert out["circulatingNow"] == 10_000_000.0
-    assert out["totalSupply"] == 20_000_000.0
-    assert out["status"] == "AVAILABLE"
-    assert all(h.get("CG-API-KEY") == "test-key" for h in seen_headers)
-
-
-def test_swmp_autofills_supply_from_coinglass(monkeypatch):
-    from Backend import coinglass
-
-    monkeypatch.setenv("COINGLASS_API_KEY", "test-key")
-    coinglass.CACHE.clear()
-    monkeypatch.setattr(coinglass, "fetch_circulating_history", lambda _sym: {
-        "symbol": "G", "circulatingNow": 10_000_000.0,
-        "lastDataTs": 0, })
-    monkeypatch.setattr(coinglass, "fetch_total_supply", lambda _sym: 20_000_000.0)
-    c = _client(monkeypatch)
-    r = c.get("/api/swmp/analyze?symbol=GUSDT&supply_now=123&supply_90d=100")
-    body = r.get_json()
-    assert r.status_code == 200 and body["ok"] is True
-    assert body["supply"]["source"] == "CoinGlass"
-    assert body["supply"]["circulatingNow"] == 10_000_000.0
-    assert body["supply"]["circulatingNow"] == 10_000_000.0
-    assert body["supply"]["totalSupply"] == 20_000_000.0
-    assert body["volume"]["source"] == "Binance Spot"
-    assert body["volume"]["spotCandles24h"] > 0
-    assert body["pumpEstimate"]["status"] == "CALCULATED"
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+    swmp_routes._EXCHANGE_CACHE.clear()
+    app = Flask(__name__)
+    app.register_blueprint(swmp_routes.swmp_bp)
+    body = app.test_client().get("/api/swmp/analyze?symbol=GUSDT").get_json()
+    assert body["pumpEstimate"]["status"] == "DATA_INSUFFICIENT"
+    assert any("SPOT_NOT_LISTED" in warning for warning in body["warnings"])
