@@ -22,6 +22,9 @@ def build_coin_data(
     oi_rows: list[dict[str, Any]] | None, spot_available: bool,
     spot_depth: dict[str, Any] | None, futures_depth: dict[str, Any] | None,
     fetched_at: int, warnings: list[str] | None = None,
+    spot_daily: list[Any] | None = None, futures_daily: list[Any] | None = None,
+    spot_hourly: list[Any] | None = None, futures_hourly: list[Any] | None = None,
+    funding_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return a stable, source-aware container; unavailable values stay null."""
     contract = contract or {}
@@ -67,6 +70,8 @@ def build_coin_data(
             "quoteVolume": _number(spot_ticker.get("quoteVolume")),
             "weightedAveragePrice": _number(spot_ticker.get("weightedAvgPrice")),
             "tradeCount": _number(spot_ticker.get("count")),
+            "takerBuyBase": _number(spot_ticker.get("takerBuyBaseVolume")),
+            "takerBuyQuote": _number(spot_ticker.get("takerBuyQuoteVolume")),
             "bestBid": _number((spot_depth or {}).get("bids", [[None]])[0][0]) if (spot_depth or {}).get("bids") else None,
             "bestAsk": _number((spot_depth or {}).get("asks", [[None]])[0][0]) if (spot_depth or {}).get("asks") else None,
             "depth": spot_depth or {},
@@ -81,11 +86,29 @@ def build_coin_data(
             "quoteVolume": _number(futures_ticker.get("quoteVolume")),
             "weightedAveragePrice": _number(futures_ticker.get("weightedAvgPrice")),
             "tradeCount": _number(futures_ticker.get("count")),
+            "takerBuyBase": _number(futures_ticker.get("takerBuyBaseVolume")),
+            "takerBuyQuote": _number(futures_ticker.get("takerBuyQuoteVolume")),
             "bestBid": _number((futures_depth or {}).get("bids", [[None]])[0][0]) if (futures_depth or {}).get("bids") else None,
             "bestAsk": _number((futures_depth or {}).get("asks", [[None]])[0][0]) if (futures_depth or {}).get("asks") else None,
             "depth": futures_depth or {},
             "openInterestHistory": oi_rows,
             "source": "Binance USD-M Futures REST",
+        },
+        "history": {
+            "spotDailyCandles": spot_daily or [],
+            "futuresDailyCandles": futures_daily or [],
+            "spotHourlyCandles": spot_hourly or [],
+            "futuresHourlyCandles": futures_hourly or [],
+            "openInterest": oi_rows,
+            "funding": funding_rows or [],
+            "samples": {
+                "spotDaily": len(spot_daily or []),
+                "futuresDaily": len(futures_daily or []),
+                "spotHourly": len(spot_hourly or []),
+                "futuresHourly": len(futures_hourly or []),
+                "openInterest": len(oi_rows),
+                "funding": len(funding_rows or []),
+            },
         },
         "metadata": {
             "primaryProvider": "Binance",
